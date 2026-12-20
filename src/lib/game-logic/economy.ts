@@ -5,6 +5,7 @@ import type {
   BuildingType,
   EstateLevel,
   FinancialAction,
+  FortificationMaterial,
   MonopolyProduct,
   ProtectedProduct,
   ResourceRarity,
@@ -229,7 +230,7 @@ export interface EconomyPendingBuilding {
   type: BuildingType;
   size: BuildingSize;
   takesBuildingSlot: boolean;
-  material?: string | null;
+  material?: FortificationMaterial | null;
   ownerGosId?: string | null;
   allottedGosId?: string | null;
   constructionTurnsRemaining: number;

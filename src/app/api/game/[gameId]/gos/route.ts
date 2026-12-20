@@ -1,141 +1,184 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
-import { db } from '@/db';
-import { gosRealms, guildsOrdersSocieties, nobles, realms } from '@/db/schema';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
-import { requireGM, requireRealmOwner } from '@/lib/auth';
+import { z } from 'zod';
+import { db } from '@/db';
+import { gosRealmAffiliations, gosRealmMemberships, guildsOrdersSocieties, nobles, realms } from '@/db/schema';
+import { requireGM, requireOwnedRealmAccess, requireRealmOwner } from '@/lib/auth';
 import { recomputeGameInitState } from '@/lib/game-init-state';
 import { parseJson } from '@/lib/json';
 import { assertNobleCanHoldExclusiveOffice } from '@/lib/game-logic/nobles';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
+import type { MonopolyProduct } from '@/types/game';
 
-function normalizeRealmIds(body: Record<string, unknown>) {
-  const requestedRealmIds = Array.isArray(body.realmIds)
-    ? body.realmIds
-    : typeof body.realmId === 'string'
-      ? [body.realmId]
-      : [];
+const gosTypeSchema = z.enum(['Guild', 'Order', 'Society']);
+const realmIdsSchema = z.array(z.string().trim()).transform((ids) => [...new Set(ids.filter(Boolean))]);
 
-  return [...new Set(
-    requestedRealmIds
-      .filter((value): value is string => typeof value === 'string')
-      .map((value) => value.trim())
-      .filter((value) => value.length > 0),
-  )];
-}
+const createGosSchema = z.object({
+  realmId: z.string().trim().optional(),
+  realmIds: realmIdsSchema.optional(),
+  name: z.string().trim().min(1, 'name is required'),
+  type: gosTypeSchema,
+  focus: z.string().nullable().optional(),
+  leaderId: z.string().nullable().optional(),
+  treasury: z.number().int().optional(),
+  creationSource: z.string().nullable().optional(),
+  monopolyProduct: z.string().nullable().optional(),
+  alcoveNames: z.array(z.string()).nullable().optional(),
+  centreNames: z.array(z.string()).nullable().optional(),
+  firstBuildingId: z.string().nullable().optional(),
+});
+
+const patchGosSchema = z.object({
+  gosId: z.string().trim().min(1, 'gosId required'),
+  name: z.string().trim().min(1).optional(),
+  type: gosTypeSchema.optional(),
+  focus: z.string().nullable().optional(),
+  treasury: z.coerce.number().int().optional(),
+  monopolyProduct: z.string().nullable().optional(),
+  alcoveNames: z.array(z.string()).nullable().optional(),
+  centreNames: z.array(z.string()).nullable().optional(),
+  firstBuildingId: z.string().nullable().optional(),
+  realmIds: realmIdsSchema.optional(),
+});
 
 export async function GET(
-  _request: Request,
-  { params }: { params: Promise<{ gameId: string }> }
+  request: Request,
+  { params }: { params: Promise<{ gameId: string }> },
 ) {
-  const { gameId } = await params;
-  const url = new URL(_request.url);
-  const realmId = url.searchParams.get('realmId');
-  const allForGame = url.searchParams.get('all') === 'true';
+  try {
+    const { gameId } = await params;
+    const url = new URL(request.url);
+    const requestedRealmId = url.searchParams.get('realmId');
+    const allForGame = url.searchParams.get('all') === 'true';
 
-  if (!realmId && !allForGame) {
-    return NextResponse.json({ error: 'realmId required (or pass all=true for GM global view)' }, { status: 400 });
-  }
+    if (!requestedRealmId && !allForGame) {
+      return NextResponse.json({ error: 'realmId required (or pass all=true for GM global view)' }, { status: 400 });
+    }
 
-  if (allForGame) {
-    await requireGM(gameId);
-  }
+    let isGm = false;
+    let effectiveRealmId: string | null = null;
 
-  const gosFields = {
-    id: guildsOrdersSocieties.id,
-    realmId: guildsOrdersSocieties.realmId,
-    name: guildsOrdersSocieties.name,
-    type: guildsOrdersSocieties.type,
-    focus: guildsOrdersSocieties.focus,
-    leaderId: guildsOrdersSocieties.leaderId,
-    treasury: guildsOrdersSocieties.treasury,
-    creationSource: guildsOrdersSocieties.creationSource,
-    monopolyProduct: guildsOrdersSocieties.monopolyProduct,
-    alcoveNames: guildsOrdersSocieties.alcoveNames,
-    centreNames: guildsOrdersSocieties.centreNames,
-    firstBuildingId: guildsOrdersSocieties.firstBuildingId,
-  };
+    if (allForGame) {
+      await requireGM(gameId);
+      isGm = true;
+    } else {
+      const access = await requireOwnedRealmAccess(gameId, requestedRealmId);
+      effectiveRealmId = access.realmId;
+      isGm = access.session.role === 'gm' && access.session.gameId === gameId;
+    }
 
-  const list = allForGame
-    ? await db.select(gosFields)
+    const gosFields = {
+      id: guildsOrdersSocieties.id,
+      realmId: guildsOrdersSocieties.ownerRealmId,
+      name: guildsOrdersSocieties.name,
+      type: guildsOrdersSocieties.type,
+      focus: guildsOrdersSocieties.focus,
+      leaderId: guildsOrdersSocieties.leaderId,
+      treasury: guildsOrdersSocieties.treasury,
+      creationSource: guildsOrdersSocieties.creationSource,
+      monopolyProduct: guildsOrdersSocieties.monopolyProduct,
+      alcoveNames: guildsOrdersSocieties.alcoveNames,
+      centreNames: guildsOrdersSocieties.centreNames,
+      firstBuildingId: guildsOrdersSocieties.firstBuildingId,
+    };
+
+    const list = allForGame
+      ? await db.select(gosFields)
         .from(guildsOrdersSocieties)
-        .innerJoin(realms, eq(guildsOrdersSocieties.realmId, realms.id))
+        .innerJoin(realms, eq(guildsOrdersSocieties.ownerRealmId, realms.id))
         .where(eq(realms.gameId, gameId))
-    : await db.select(gosFields)
+      : await db.select(gosFields)
         .from(guildsOrdersSocieties)
-        .innerJoin(gosRealms, eq(gosRealms.gosId, guildsOrdersSocieties.id))
-        .where(eq(gosRealms.realmId, realmId!));
-  const gosIds = list.map((gos) => gos.id);
-  const membershipRows = gosIds.length > 0
-    ? await db.select({
-      gosId: gosRealms.gosId,
-      realmId: realms.id,
-      realmName: realms.name,
-    })
-      .from(gosRealms)
-      .innerJoin(realms, eq(gosRealms.realmId, realms.id))
-      .where(inArray(gosRealms.gosId, gosIds))
-    : [];
-  const leaderIds = [...new Set(
-    list
-      .map((gos) => gos.leaderId)
-      .filter((leaderId): leaderId is string => Boolean(leaderId)),
-  )];
-  const leaders = leaderIds.length > 0
-    ? await db.select({
-      id: nobles.id,
-      name: nobles.name,
-      gmStatusText: nobles.gmStatusText,
-    })
-      .from(nobles)
-      .where(inArray(nobles.id, leaderIds))
-    : [];
-  const leaderById = new Map(leaders.map((leader) => [leader.id, leader]));
-  const primaryRealmByGosId = new Map(list.map((gos) => [gos.id, gos.realmId]));
-  const membershipsByGosId = new Map<string, Array<{ id: string; name: string; isPrimary: boolean }>>();
+        .innerJoin(gosRealmMemberships, eq(gosRealmMemberships.gosId, guildsOrdersSocieties.id))
+        .where(eq(gosRealmMemberships.realmId, effectiveRealmId!));
+    const gosIds = list.map((gos) => gos.id);
+    const membershipRows = gosIds.length > 0
+      ? await db.select({
+        gosId: gosRealmMemberships.gosId,
+        realmId: gosRealmMemberships.realmId,
+        realmName: realms.name,
+        isOwner: gosRealmMemberships.isOwner,
+      })
+        .from(gosRealmMemberships)
+        .innerJoin(realms, eq(gosRealmMemberships.realmId, realms.id))
+        .where(inArray(gosRealmMemberships.gosId, gosIds))
+      : [];
+    const leaderIds = [...new Set(
+      list
+        .map((gos) => gos.leaderId)
+        .filter((leaderId): leaderId is string => Boolean(leaderId)),
+    )];
+    const leaders = leaderIds.length > 0
+      ? await db.select({
+        id: nobles.id,
+        name: nobles.name,
+        gmStatusText: nobles.gmStatusText,
+      })
+        .from(nobles)
+        .where(inArray(nobles.id, leaderIds))
+      : [];
+    const leaderById = new Map(leaders.map((leader) => [
+      leader.id,
+      {
+        id: leader.id,
+        name: leader.name,
+        gmStatusText: isGm ? leader.gmStatusText : null,
+      },
+    ]));
+    const membershipsByGosId = new Map<string, Array<{ id: string; name: string; isPrimary: boolean }>>();
 
-  for (const membership of membershipRows) {
-    const memberships = membershipsByGosId.get(membership.gosId) ?? [];
-    memberships.push({
-      id: membership.realmId,
-      name: membership.realmName,
-      isPrimary: primaryRealmByGosId.get(membership.gosId) === membership.realmId,
-    });
-    membershipsByGosId.set(membership.gosId, memberships);
+    for (const membership of membershipRows) {
+      const memberships = membershipsByGosId.get(membership.gosId) ?? [];
+      memberships.push({
+        id: membership.realmId,
+        name: membership.realmName,
+        isPrimary: membership.isOwner,
+      });
+      membershipsByGosId.set(membership.gosId, memberships);
+    }
+
+    return NextResponse.json(list.map((gos) => {
+      const memberships = (membershipsByGosId.get(gos.id) ?? []).sort((left, right) => {
+        if (left.isPrimary !== right.isPrimary) {
+          return left.isPrimary ? -1 : 1;
+        }
+        return left.name.localeCompare(right.name);
+      });
+      return {
+        ...gos,
+        alcoveNames: parseJson<string[]>(gos.alcoveNames, []),
+        centreNames: parseJson<string[]>(gos.centreNames, []),
+        leader: gos.leaderId ? leaderById.get(gos.leaderId) ?? null : null,
+        realmIds: memberships.map((membership) => membership.id),
+        realms: memberships,
+        isShared: memberships.length > 1,
+      };
+    }));
+  } catch (error) {
+    return handleApiError(error);
   }
-
-  return NextResponse.json(list.map((gos) => ({
-    ...gos,
-    alcoveNames: parseJson<string[]>(gos.alcoveNames, []),
-    centreNames: parseJson<string[]>(gos.centreNames, []),
-    leader: gos.leaderId ? leaderById.get(gos.leaderId) ?? null : null,
-    realmIds: (membershipsByGosId.get(gos.id) ?? []).map((membership) => membership.id),
-    realms: (membershipsByGosId.get(gos.id) ?? []).sort((left, right) => {
-      if (left.isPrimary !== right.isPrimary) {
-        return left.isPrimary ? -1 : 1;
-      }
-      return left.name.localeCompare(right.name);
-    }),
-    isShared: (membershipsByGosId.get(gos.id) ?? []).length > 1,
-  })));
 }
 
 export async function POST(
   request: Request,
-  { params }: { params: Promise<{ gameId: string }> }
+  { params }: { params: Promise<{ gameId: string }> },
 ) {
   try {
     const { gameId } = await params;
-    const body = await request.json();
-    const realmIds = normalizeRealmIds(body);
+    const body = await parseJsonBody(request, createGosSchema);
+    const requestedOwnerRealmId = body.realmId;
+    const realmIds = body.realmIds ?? (requestedOwnerRealmId ? [requestedOwnerRealmId] : []);
 
     if (realmIds.length === 0) {
       return NextResponse.json({ error: 'At least one realm is required' }, { status: 400 });
     }
 
     await Promise.all(realmIds.map((realmId) => requireRealmOwner(gameId, realmId)));
-    const requestedPrimaryRealmId = typeof body.realmId === 'string' ? body.realmId.trim() : '';
-    const primaryRealmId = realmIds.includes(requestedPrimaryRealmId) ? requestedPrimaryRealmId : realmIds[0];
+    const ownerRealmId = requestedOwnerRealmId && realmIds.includes(requestedOwnerRealmId)
+      ? requestedOwnerRealmId
+      : realmIds[0];
+    const affiliationRealmIds = realmIds.filter((realmId) => realmId !== ownerRealmId);
     const leaderId = typeof body.leaderId === 'string' && body.leaderId.trim()
       ? body.leaderId.trim()
       : null;
@@ -145,34 +188,38 @@ export async function POST(
         .where(eq(nobles.id, leaderId))
         .get();
 
-      if (!leader || leader.realmId !== primaryRealmId) {
+      if (!leader || leader.realmId !== ownerRealmId) {
         return NextResponse.json({ error: 'Leader not found for this realm' }, { status: 404 });
       }
 
-      assertNobleCanHoldExclusiveOffice(db, leader, primaryRealmId, 'leadership');
+      assertNobleCanHoldExclusiveOffice(db, leader, ownerRealmId, 'leadership');
     }
 
     const id = uuid();
+    const treasury = Number.isInteger(body.treasury) ? body.treasury! : 0;
+    const monopolyProduct = (body.monopolyProduct || null) as MonopolyProduct | null;
+
     db.transaction((tx) => {
       tx.insert(guildsOrdersSocieties).values({
         id,
-        realmId: primaryRealmId,
+        ownerRealmId,
         name: body.name,
         type: body.type,
         focus: body.focus || null,
         leaderId,
-        treasury: Number.isInteger(body.treasury) ? body.treasury : 0,
+        treasury,
         creationSource: body.creationSource || null,
-        monopolyProduct: body.monopolyProduct || null,
+        monopolyProduct,
         alcoveNames: Array.isArray(body.alcoveNames) ? JSON.stringify(body.alcoveNames) : null,
         centreNames: Array.isArray(body.centreNames) ? JSON.stringify(body.centreNames) : null,
         firstBuildingId: body.firstBuildingId || null,
       }).run();
 
-      tx.insert(gosRealms).values(realmIds.map((realmId) => ({
-        gosId: id,
-        realmId,
-      }))).run();
+      if (affiliationRealmIds.length > 0) {
+        tx.insert(gosRealmAffiliations).values(
+          affiliationRealmIds.map((realmId) => ({ gosId: id, realmId })),
+        ).run();
+      }
     });
 
     await recomputeGameInitState(gameId);
@@ -180,45 +227,55 @@ export async function POST(
     return NextResponse.json({
       id,
       ...body,
-      realmId: primaryRealmId,
+      realmId: ownerRealmId,
       realmIds,
-      treasury: Number.isInteger(body.treasury) ? body.treasury : 0,
+      treasury,
       alcoveNames: Array.isArray(body.alcoveNames) ? body.alcoveNames : [],
       centreNames: Array.isArray(body.centreNames) ? body.centreNames : [],
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }
 
 export async function PATCH(
   request: Request,
-  { params }: { params: Promise<{ gameId: string }> }
+  { params }: { params: Promise<{ gameId: string }> },
 ) {
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    const body = await request.json();
+    const body = await parseJsonBody(request, patchGosSchema);
 
-    if (!body.gosId) {
-      return NextResponse.json({ error: 'gosId required' }, { status: 400 });
-    }
-
-    const gos = await db.select().from(guildsOrdersSocieties)
-      .where(eq(guildsOrdersSocieties.id, body.gosId))
+    const gos = await db.select({
+      id: guildsOrdersSocieties.id,
+      ownerRealmId: guildsOrdersSocieties.ownerRealmId,
+    })
+      .from(guildsOrdersSocieties)
+      .innerJoin(realms, eq(guildsOrdersSocieties.ownerRealmId, realms.id))
+      .where(and(eq(guildsOrdersSocieties.id, body.gosId), eq(realms.gameId, gameId)))
       .get();
 
     if (!gos) {
       return NextResponse.json({ error: 'GOS not found' }, { status: 404 });
     }
 
+    const affiliationRealmIds = body.realmIds?.filter((realmId) => realmId !== gos.ownerRealmId);
+    if (affiliationRealmIds?.length) {
+      const gameRealms = await db.select({ id: realms.id })
+        .from(realms)
+        .where(and(eq(realms.gameId, gameId), inArray(realms.id, affiliationRealmIds)));
+
+      if (gameRealms.length !== affiliationRealmIds.length) {
+        return NextResponse.json({ error: 'One or more realms do not belong to this game' }, { status: 400 });
+      }
+    }
+
     const updates: Record<string, unknown> = {};
     if (body.name !== undefined) updates.name = body.name;
     if (body.type !== undefined) updates.type = body.type;
     if (body.focus !== undefined) updates.focus = body.focus || null;
-    if (body.treasury !== undefined) updates.treasury = Number(body.treasury) || 0;
+    if (body.treasury !== undefined) updates.treasury = body.treasury;
     if (body.monopolyProduct !== undefined) updates.monopolyProduct = body.monopolyProduct || null;
     if (body.alcoveNames !== undefined) updates.alcoveNames = Array.isArray(body.alcoveNames) ? JSON.stringify(body.alcoveNames) : null;
     if (body.centreNames !== undefined) updates.centreNames = Array.isArray(body.centreNames) ? JSON.stringify(body.centreNames) : null;
@@ -232,25 +289,20 @@ export async function PATCH(
           .run();
       }
 
-      if (Array.isArray(body.realmIds)) {
-        const filtered = (body.realmIds as string[])
-          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-          .map((v) => v.trim());
-        const newRealmIds = [...new Set(filtered)];
-
-        if (newRealmIds.length > 0) {
-          tx.delete(gosRealms).where(eq(gosRealms.gosId, body.gosId)).run();
-          tx.insert(gosRealms).values(
-            newRealmIds.map((realmId) => ({ gosId: body.gosId as string, realmId })),
+      if (affiliationRealmIds) {
+        tx.delete(gosRealmAffiliations).where(eq(gosRealmAffiliations.gosId, gos.id)).run();
+        if (affiliationRealmIds.length > 0) {
+          tx.insert(gosRealmAffiliations).values(
+            affiliationRealmIds.map((realmId) => ({ gosId: gos.id, realmId })),
           ).run();
         }
       }
     });
 
+    if (affiliationRealmIds) await recomputeGameInitState(gameId);
+
     return NextResponse.json({ updated: true });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

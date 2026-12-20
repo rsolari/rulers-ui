@@ -1,6 +1,6 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
-import { requireGM } from '@/lib/auth';
+import { requireGM, requireGameParticipant } from '@/lib/auth';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { createTradeRoute } from '@/lib/rules-action-service';
 import { getTradeRouteOverview } from '@/lib/economy-service';
 
@@ -8,9 +8,24 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ gameId: string }> }
 ) {
-  const { gameId } = await params;
-  const list = getTradeRouteOverview(gameId) ?? [];
-  return NextResponse.json(list);
+  try {
+    const { gameId } = await params;
+    const { isGm, realmId: sessionRealmId } = await requireGameParticipant(gameId);
+    const list = getTradeRouteOverview(gameId) ?? [];
+
+    if (!isGm) {
+      if (!sessionRealmId) {
+        return NextResponse.json([]);
+      }
+      return NextResponse.json(
+        list.filter((route) => route.realm1Id === sessionRealmId || route.realm2Id === sessionRealmId),
+      );
+    }
+
+    return NextResponse.json(list);
+  } catch (error) {
+    return handleApiError(error);
+  }
 }
 
 export async function POST(
@@ -20,7 +35,7 @@ export async function POST(
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    const body = await request.json();
+    const body = await parseJsonBody<Parameters<typeof createTradeRoute>[1]>(request);
     const created = await createTradeRoute(gameId, body);
 
     return NextResponse.json({
@@ -36,8 +51,6 @@ export async function POST(
       protectedProducts: [],
     }, { status: 201 });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   insertValues: vi.fn(),
+  selectGet: vi.fn(),
+  selectOrderBy: vi.fn(),
   requireGM: vi.fn(),
+  requireGameParticipant: vi.fn(),
   isAuthError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'status' in error),
 }));
 
@@ -14,7 +17,8 @@ vi.mock('@/db', () => ({
     select: vi.fn(() => ({
       from: vi.fn(() => ({
         where: vi.fn(() => ({
-          orderBy: vi.fn(async () => []),
+          get: mocks.selectGet,
+          orderBy: mocks.selectOrderBy,
         })),
       })),
     })),
@@ -22,16 +26,84 @@ vi.mock('@/db', () => ({
 }));
 
 vi.mock('@/lib/auth', () => ({
+  AuthError: class extends Error {
+    constructor(message: string, readonly status = 403) {
+      super(message);
+    }
+  },
   requireGM: mocks.requireGM,
+  requireGameParticipant: mocks.requireGameParticipant,
   isAuthError: mocks.isAuthError,
 }));
 
-import { POST } from './route';
+import { GET, POST } from './route';
+
+describe('GET /api/game/[gameId]/events', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.selectOrderBy.mockResolvedValue([]);
+  });
+
+  it('rejects non-GM requests targeting another realm', async () => {
+    mocks.requireGameParticipant.mockResolvedValue({
+      game: { id: 'game-1' },
+      isGm: false,
+      realmId: 'realm-1',
+    });
+
+    const response = await GET(new Request('http://localhost/api/game/game-1/events?realmId=realm-2'), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: 'Realm ownership required' });
+    expect(mocks.selectOrderBy).not.toHaveBeenCalled();
+  });
+
+  it('returns events for an authorized participant', async () => {
+    mocks.requireGameParticipant.mockResolvedValue({
+      game: { id: 'game-1' },
+      isGm: false,
+      realmId: 'realm-1',
+    });
+    mocks.selectOrderBy.mockResolvedValue([{ id: 'event-1', realmId: 'realm-1' }]);
+
+    const response = await GET(new Request('http://localhost/api/game/game-1/events'), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+
+    expect(mocks.requireGameParticipant).toHaveBeenCalledWith('game-1');
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([{ id: 'event-1', realmId: 'realm-1' }]);
+  });
+});
 
 describe('POST /api/game/[gameId]/events', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.insertValues.mockResolvedValue(undefined);
+    mocks.selectGet.mockResolvedValue({ id: 'realm-1' });
+  });
+
+  it('returns 404 when realmId does not belong to the game', async () => {
+    mocks.requireGM.mockResolvedValue({ id: 'game-1' });
+    mocks.selectGet.mockResolvedValue(undefined);
+
+    const response = await POST(new Request('http://localhost/api/game/game-1/events', {
+      method: 'POST',
+      body: JSON.stringify({
+        year: 1,
+        season: 'Spring',
+        realmId: 'realm-other',
+        description: 'Late harvest',
+      }),
+    }), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({ error: 'Realm not found' });
+    expect(mocks.insertValues).not.toHaveBeenCalled();
   });
 
   it('stores structured economic modifiers as canonical JSON', async () => {

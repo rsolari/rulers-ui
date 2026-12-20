@@ -1,40 +1,51 @@
-import { sqliteTable, text, integer, uniqueIndex, index, primaryKey, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
-import { relations } from 'drizzle-orm';
+import { sqliteTable, sqliteView, text, integer, uniqueIndex, index, primaryKey, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
+import { relations, sql } from 'drizzle-orm';
 import type {
   ActionAuthorRole,
   ActionKind,
+  AgeCategory,
+  ArmourType,
+  BuildingCategory,
   BuildingLocationType,
   BuildingMaintenanceState,
-  AgeCategory,
   BuildingSize,
+  BuildingType,
   FortificationMaterial,
   GameInitState,
-  GamePhase,
   Gender,
   GMSetupState,
   GovernanceEventType,
   GovernanceState,
   GovernmentType,
   GOSType,
+  IndustryQuality,
   MonopolyProduct,
   NobleTitleType,
   PlayerSetupState,
   ReportStatus,
-  SettlementKind,
   ResourceRarity,
   ResourceType,
   Season,
+  SettlementKind,
   SettlementSize,
   ShipClass,
   ShipCondition,
   ShipQuality,
   ShipType,
+  SiegeUnitType,
+  TaxType,
   TechnicalKnowledgeKey,
   TradeRoutePathMode,
+  Tradition,
+  TroopClass,
+  TroopCondition,
+  TroopType,
   TurnActionOutcome,
   TurnActionStatus,
   TurnEventKind,
   TurnEventStatus,
+  TurnPhase,
+  TurmoilSource,
   WaterZoneType,
 } from '@/types/game';
 import type { MapFeatureType, MapHexKind, MapTerrainType, WaterHexKind } from '@/lib/maps/types';
@@ -46,13 +57,12 @@ export const games = sqliteTable('games', {
   name: text('name').notNull(),
   gmCode: text('gm_code').unique().notNull(),
   playerCode: text('player_code').unique().notNull(),
-  gamePhase: text('game_phase').$type<GamePhase>().default('Setup').notNull(),
   initState: text('init_state').$type<GameInitState>().default('gm_world_setup').notNull(),
   gmSetupState: text('gm_setup_state').$type<GMSetupState>().default('pending').notNull(),
   currentYear: integer('current_year').default(1).notNull(),
-  currentSeason: text('current_season').default('Spring').notNull(),
-  turnPhase: text('turn_phase').default('Submission').notNull(),
-  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+  currentSeason: text('current_season').$type<Season>().default('Spring').notNull(),
+  turnPhase: text('turn_phase').$type<TurnPhase>().default('Submission').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()).notNull(),
 });
 
 export const gamesRelations = relations(games, ({ many }) => ({
@@ -77,31 +87,34 @@ export const gamesRelations = relations(games, ({ many }) => ({
 
 export const realms = sqliteTable('realms', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   governmentType: text('government_type').$type<GovernmentType>().notNull(),
   governanceState: text('governance_state').$type<GovernanceState>().default('stable').notNull(),
-  rulerNobleId: text('ruler_noble_id').references((): AnySQLiteColumn => nobles.id),
-  heirNobleId: text('heir_noble_id').references((): AnySQLiteColumn => nobles.id),
-  actingRulerNobleId: text('acting_ruler_noble_id').references((): AnySQLiteColumn => nobles.id),
-  traditions: text('traditions').default('[]').notNull(), // JSON array of 3 traditions
-  immortalsTroopId: text('immortals_troop_id'),
+  rulerNobleId: text('ruler_noble_id').references((): AnySQLiteColumn => nobles.id, { onDelete: 'set null' }),
+  heirNobleId: text('heir_noble_id').references((): AnySQLiteColumn => nobles.id, { onDelete: 'set null' }),
+  actingRulerNobleId: text('acting_ruler_noble_id').references((): AnySQLiteColumn => nobles.id, { onDelete: 'set null' }),
+  traditions: text('traditions', { mode: 'json' }).$type<Tradition[]>().default(sql`'[]'`).notNull(),
+  immortalsTroopId: text('immortals_troop_id').references((): AnySQLiteColumn => troops.id, { onDelete: 'set null' }),
   isNPC: integer('is_npc', { mode: 'boolean' }).default(false).notNull(),
   treasury: integer('treasury').default(0).notNull(),
-  taxType: text('tax_type').default('Tribute').notNull(),
+  taxType: text('tax_type').$type<TaxType>().default('Tribute').notNull(),
   levyExpiresYear: integer('levy_expires_year'),
-  levyExpiresSeason: text('levy_expires_season'),
+  levyExpiresSeason: text('levy_expires_season').$type<Season>(),
   foodBalance: integer('food_balance').default(0).notNull(),
   consecutiveFoodShortageSeasons: integer('consecutive_food_shortage_seasons').default(0).notNull(),
   consecutiveFoodRecoverySeasons: integer('consecutive_food_recovery_seasons').default(0).notNull(),
-  technicalKnowledge: text('technical_knowledge').default('[]').$type<string>().notNull(),
+  technicalKnowledge: text('technical_knowledge', { mode: 'json' }).$type<TechnicalKnowledgeKey[]>().default(sql`'[]'`).notNull(),
   borrowedAmount: integer('borrowed_amount').default(0).notNull(),
   loanRepaymentPerSeason: integer('loan_repayment_per_season').default(0).notNull(),
   loanRepaymentSeasonsRemaining: integer('loan_repayment_seasons_remaining').default(0).notNull(),
-  turmoilSources: text('turmoil_sources').default('[]').notNull(), // JSON array
-  capitalSettlementId: text('capital_settlement_id'),
+  turmoilSources: text('turmoil_sources', { mode: 'json' }).$type<TurmoilSource[]>().default(sql`'[]'`).notNull(),
   color: text('color'),
-});
+}, (table) => ([
+  index('realms_game_idx').on(table.gameId),
+  uniqueIndex('realms_ruler_noble_unique').on(table.rulerNobleId).where(sql`${table.rulerNobleId} IS NOT NULL`),
+  uniqueIndex('realms_heir_noble_unique').on(table.heirNobleId).where(sql`${table.heirNobleId} IS NOT NULL`),
+]));
 
 export const realmsRelations = relations(realms, ({ one, many }) => ({
   game: one(games, { fields: [realms.gameId], references: [games.id] }),
@@ -122,8 +135,8 @@ export const realmsRelations = relations(realms, ({ one, many }) => ({
   fleets: many(fleets),
   ships: many(ships),
   siegeUnits: many(siegeUnits),
-  guildsOrdersSocieties: many(guildsOrdersSocieties),
-  gosMemberships: many(gosRealms),
+  ownedGuildsOrdersSocieties: many(guildsOrdersSocieties),
+  gosAffiliations: many(gosRealmAffiliations),
   nobleTitles: many(nobleTitles),
   governanceEvents: many(governanceEvents),
   turnReports: many(turnReports),
@@ -139,15 +152,18 @@ export const realmsRelations = relations(realms, ({ one, many }) => ({
 
 export const territories = sqliteTable('territories', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
-  realmId: text('realm_id').references(() => realms.id),
+  realmId: text('realm_id').references(() => realms.id, { onDelete: 'set null' }),
   description: text('description'),
   foodCapBase: integer('food_cap_base').default(30).notNull(),
   foodCapBonus: integer('food_cap_bonus').default(0).notNull(),
   hasRiverAccess: integer('has_river_access', { mode: 'boolean' }).default(false).notNull(),
   hasSeaAccess: integer('has_sea_access', { mode: 'boolean' }).default(false).notNull(),
-});
+}, (table) => ([
+  index('territories_game_idx').on(table.gameId),
+  index('territories_realm_idx').on(table.realmId),
+]));
 
 export const territoriesRelations = relations(territories, ({ one, many }) => ({
   game: one(games, { fields: [territories.gameId], references: [games.id] }),
@@ -162,13 +178,13 @@ export const territoriesRelations = relations(territories, ({ one, many }) => ({
 
 export const gameMaps = sqliteTable('game_maps', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
   mapKey: text('map_key').notNull(),
   name: text('name').notNull(),
   version: integer('version').notNull(),
-}, (table) => ({
-  gameIdUniqueIdx: uniqueIndex('game_maps_game_id_unique').on(table.gameId),
-}));
+}, (table) => ([
+  uniqueIndex('game_maps_game_id_unique').on(table.gameId),
+]));
 
 export const gameMapsRelations = relations(gameMaps, ({ one, many }) => ({
   game: one(games, { fields: [gameMaps.gameId], references: [games.id] }),
@@ -177,16 +193,17 @@ export const gameMapsRelations = relations(gameMaps, ({ one, many }) => ({
 
 export const mapHexes = sqliteTable('map_hexes', {
   id: text('id').primaryKey(),
-  gameMapId: text('game_map_id').notNull().references(() => gameMaps.id),
+  gameMapId: text('game_map_id').notNull().references(() => gameMaps.id, { onDelete: 'cascade' }),
   q: integer('q').notNull(),
   r: integer('r').notNull(),
   hexKind: text('hex_kind').$type<MapHexKind>().notNull(),
   waterKind: text('water_kind').$type<WaterHexKind>(),
   terrainType: text('terrain_type').$type<MapTerrainType>(),
-  territoryId: text('territory_id').references(() => territories.id),
-}, (table) => ({
-  gameMapCoordUniqueIdx: uniqueIndex('map_hexes_game_map_coord_unique').on(table.gameMapId, table.q, table.r),
-}));
+  territoryId: text('territory_id').references(() => territories.id, { onDelete: 'set null' }),
+}, (table) => ([
+  uniqueIndex('map_hexes_game_map_coord_unique').on(table.gameMapId, table.q, table.r),
+  index('map_hexes_territory_idx').on(table.territoryId),
+]));
 
 export const mapHexesRelations = relations(mapHexes, ({ one, many }) => ({
   gameMap: one(gameMaps, { fields: [mapHexes.gameMapId], references: [gameMaps.id] }),
@@ -203,11 +220,13 @@ export const mapHexesRelations = relations(mapHexes, ({ one, many }) => ({
 
 export const mapHexFeatures = sqliteTable('map_hex_features', {
   id: text('id').primaryKey(),
-  hexId: text('hex_id').notNull().references(() => mapHexes.id),
+  hexId: text('hex_id').notNull().references(() => mapHexes.id, { onDelete: 'cascade' }),
   featureType: text('feature_type').$type<MapFeatureType>().notNull(),
   name: text('name'),
   metadata: text('metadata'),
-});
+}, (table) => ([
+  index('map_hex_features_hex_idx').on(table.hexId),
+]));
 
 export const mapHexFeaturesRelations = relations(mapHexFeatures, ({ one }) => ({
   hex: one(mapHexes, { fields: [mapHexFeatures.hexId], references: [mapHexes.id] }),
@@ -215,13 +234,16 @@ export const mapHexFeaturesRelations = relations(mapHexFeatures, ({ one }) => ({
 
 export const mapLandmarks = sqliteTable('map_landmarks', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
-  hexId: text('hex_id').notNull().references(() => mapHexes.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  hexId: text('hex_id').notNull().references(() => mapHexes.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   kind: text('kind').notNull(),
   description: text('description'),
-  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
-});
+  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()).notNull(),
+}, (table) => ([
+  index('map_landmarks_game_idx').on(table.gameId),
+  index('map_landmarks_hex_idx').on(table.hexId),
+]));
 
 export const mapLandmarksRelations = relations(mapLandmarks, ({ one }) => ({
   game: one(games, { fields: [mapLandmarks.gameId], references: [games.id] }),
@@ -232,14 +254,17 @@ export const mapLandmarksRelations = relations(mapLandmarks, ({ one }) => ({
 
 export const playerSlots = sqliteTable('player_slots', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
   claimCode: text('claim_code').unique().notNull(),
-  territoryId: text('territory_id').notNull().references(() => territories.id),
-  realmId: text('realm_id').references(() => realms.id),
+  territoryId: text('territory_id').notNull().references(() => territories.id, { onDelete: 'cascade' }),
+  realmId: text('realm_id').references(() => realms.id, { onDelete: 'set null' }),
   displayName: text('display_name'),
   setupState: text('setup_state').$type<PlayerSetupState>().default('unclaimed').notNull(),
   claimedAt: integer('claimed_at', { mode: 'timestamp' }),
-});
+}, (table) => ([
+  index('player_slots_game_idx').on(table.gameId),
+  index('player_slots_realm_idx').on(table.realmId),
+]));
 
 export const playerSlotsRelations = relations(playerSlots, ({ one }) => ({
   game: one(games, { fields: [playerSlots.gameId], references: [games.id] }),
@@ -251,15 +276,21 @@ export const playerSlotsRelations = relations(playerSlots, ({ one }) => ({
 
 export const settlements = sqliteTable('settlements', {
   id: text('id').primaryKey(),
-  territoryId: text('territory_id').notNull().references(() => territories.id),
-  hexId: text('hex_id').references(() => mapHexes.id),
-  realmId: text('realm_id').references(() => realms.id),
+  territoryId: text('territory_id').notNull().references(() => territories.id, { onDelete: 'cascade' }),
+  hexId: text('hex_id').references(() => mapHexes.id, { onDelete: 'set null' }),
+  realmId: text('realm_id').references(() => realms.id, { onDelete: 'set null' }),
   name: text('name').notNull(),
   kind: text('kind').$type<SettlementKind>().default('settlement').notNull(),
   size: text('size').$type<SettlementSize>().notNull(),
   isCapital: integer('is_capital', { mode: 'boolean' }).default(false).notNull(),
-  governingNobleId: text('governing_noble_id').references(() => nobles.id),
-});
+  governingNobleId: text('governing_noble_id').references(() => nobles.id, { onDelete: 'set null' }),
+}, (table) => ([
+  index('settlements_territory_idx').on(table.territoryId),
+  index('settlements_realm_idx').on(table.realmId),
+  index('settlements_hex_idx').on(table.hexId),
+  index('settlements_governing_noble_idx').on(table.governingNobleId),
+  uniqueIndex('settlements_one_capital_per_realm').on(table.realmId).where(sql`${table.isCapital} = 1`),
+]));
 
 export const settlementsRelations = relations(settlements, ({ one, many }) => ({
   territory: one(territories, { fields: [settlements.territoryId], references: [territories.id] }),
@@ -284,22 +315,26 @@ export const settlementsRelations = relations(settlements, ({ one, many }) => ({
 
 export const buildings = sqliteTable('buildings', {
   id: text('id').primaryKey(),
-  settlementId: text('settlement_id').references(() => settlements.id),
-  territoryId: text('territory_id').references(() => territories.id),
-  hexId: text('hex_id').references(() => mapHexes.id),
+  settlementId: text('settlement_id').references(() => settlements.id, { onDelete: 'cascade' }),
+  territoryId: text('territory_id').references(() => territories.id, { onDelete: 'set null' }),
+  hexId: text('hex_id').references(() => mapHexes.id, { onDelete: 'set null' }),
   locationType: text('location_type').$type<BuildingLocationType>().default('settlement').notNull(),
-  type: text('type').notNull(),
-  category: text('category').notNull(),
-  size: text('size').notNull(),
-  material: text('material'), // Timber | Stone (for fortifications)
+  type: text('type').$type<BuildingType>().notNull(),
+  category: text('category').$type<BuildingCategory>().notNull(),
+  size: text('size').$type<BuildingSize>().notNull(),
+  material: text('material').$type<FortificationMaterial>(), // Timber | Stone (for fortifications)
   takesBuildingSlot: integer('takes_building_slot', { mode: 'boolean' }).default(true).notNull(),
   isOperational: integer('is_operational', { mode: 'boolean' }).default(true).notNull(),
   maintenanceState: text('maintenance_state').$type<BuildingMaintenanceState>().default('active').notNull(),
   constructionTurnsRemaining: integer('construction_turns_remaining').default(0).notNull(),
-  ownerGosId: text('owner_gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id),
-  allottedGosId: text('allotted_gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id),
+  ownerGosId: text('owner_gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id, { onDelete: 'set null' }),
+  allottedGosId: text('allotted_gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id, { onDelete: 'set null' }),
   customDefinitionId: text('custom_definition_id'),
-});
+}, (table) => ([
+  index('buildings_settlement_idx').on(table.settlementId),
+  index('buildings_territory_idx').on(table.territoryId),
+  index('buildings_owner_gos_idx').on(table.ownerGosId),
+]));
 
 export const buildingsRelations = relations(buildings, ({ one }) => ({
   settlement: one(settlements, { fields: [buildings.settlementId], references: [settlements.id] }),
@@ -321,13 +356,16 @@ export const buildingsRelations = relations(buildings, ({ one }) => ({
 
 export const resourceSites = sqliteTable('resource_sites', {
   id: text('id').primaryKey(),
-  territoryId: text('territory_id').notNull().references(() => territories.id),
-  settlementId: text('settlement_id').references(() => settlements.id),
+  territoryId: text('territory_id').notNull().references(() => territories.id, { onDelete: 'cascade' }),
+  settlementId: text('settlement_id').references(() => settlements.id, { onDelete: 'set null' }),
   resourceType: text('resource_type').$type<ResourceType>().notNull(),
   rarity: text('rarity').$type<ResourceRarity>().notNull(),
   industryCapacity: integer('industry_capacity').default(1).notNull(),
-  ownerGosId: text('owner_gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id),
-});
+  ownerGosId: text('owner_gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id, { onDelete: 'set null' }),
+}, (table) => ([
+  index('resource_sites_territory_idx').on(table.territoryId),
+  index('resource_sites_settlement_idx').on(table.settlementId),
+]));
 
 export const resourceSitesRelations = relations(resourceSites, ({ one, many }) => ({
   territory: one(territories, { fields: [resourceSites.territoryId], references: [territories.id] }),
@@ -344,14 +382,16 @@ export const resourceSitesRelations = relations(resourceSites, ({ one, many }) =
 
 export const industries = sqliteTable('industries', {
   id: text('id').primaryKey(),
-  resourceSiteId: text('resource_site_id').notNull().references(() => resourceSites.id),
+  resourceSiteId: text('resource_site_id').notNull().references(() => resourceSites.id, { onDelete: 'cascade' }),
   outputProduct: text('output_product').$type<ResourceType>().default('Ore').notNull(),
-  quality: text('quality').default('Basic').notNull(),
+  quality: text('quality').$type<IndustryQuality>().default('Basic').notNull(),
   ingredients: text('ingredients').default('[]').notNull(), // JSON array of resource types
   isOperational: integer('is_operational', { mode: 'boolean' }).default(true).notNull(),
   wealthGenerated: integer('wealth_generated').default(0).notNull(),
-  ownerGosId: text('owner_gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id),
-});
+  ownerGosId: text('owner_gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id, { onDelete: 'set null' }),
+}, (table) => ([
+  index('industries_resource_site_idx').on(table.resourceSiteId),
+]));
 
 export const industriesRelations = relations(industries, ({ one }) => ({
   resourceSite: one(resourceSites, { fields: [industries.resourceSiteId], references: [resourceSites.id] }),
@@ -366,9 +406,11 @@ export const industriesRelations = relations(industries, ({ one }) => ({
 
 export const nobleFamilies = sqliteTable('noble_families', {
   id: text('id').primaryKey(),
-  realmId: text('realm_id').notNull().references((): AnySQLiteColumn => realms.id),
+  realmId: text('realm_id').notNull().references((): AnySQLiteColumn => realms.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
-});
+}, (table) => ([
+  index('noble_families_realm_idx').on(table.realmId),
+]));
 
 export const nobleFamiliesRelations = relations(nobleFamilies, ({ one, many }) => ({
   realm: one(realms, { fields: [nobleFamilies.realmId], references: [realms.id] }),
@@ -379,10 +421,10 @@ export const nobleFamiliesRelations = relations(nobleFamilies, ({ one, many }) =
 
 export const nobles = sqliteTable('nobles', {
   id: text('id').primaryKey(),
-  familyId: text('family_id').notNull().references((): AnySQLiteColumn => nobleFamilies.id),
-  realmId: text('realm_id').notNull().references((): AnySQLiteColumn => realms.id),
-  originRealmId: text('origin_realm_id').notNull().references((): AnySQLiteColumn => realms.id),
-  displacedFromRealmId: text('displaced_from_realm_id').references((): AnySQLiteColumn => realms.id),
+  familyId: text('family_id').notNull().references((): AnySQLiteColumn => nobleFamilies.id, { onDelete: 'cascade' }),
+  realmId: text('realm_id').notNull().references((): AnySQLiteColumn => realms.id, { onDelete: 'cascade' }),
+  originRealmId: text('origin_realm_id').notNull().references((): AnySQLiteColumn => realms.id, { onDelete: 'cascade' }),
+  displacedFromRealmId: text('displaced_from_realm_id').references((): AnySQLiteColumn => realms.id, { onDelete: 'set null' }),
   name: text('name').notNull(),
   gender: text('gender').$type<Gender>().notNull(),
   age: text('age').$type<AgeCategory>().notNull(),
@@ -406,15 +448,18 @@ export const nobles = sqliteTable('nobles', {
   deathSeason: text('death_season').$type<Season>(),
   deathCause: text('death_cause'),
   isPrisoner: integer('is_prisoner', { mode: 'boolean' }).default(false).notNull(),
-  captorRealmId: text('captor_realm_id').references((): AnySQLiteColumn => realms.id),
+  captorRealmId: text('captor_realm_id').references((): AnySQLiteColumn => realms.id, { onDelete: 'set null' }),
   capturedYear: integer('captured_year'),
   capturedSeason: text('captured_season').$type<Season>(),
   releasedYear: integer('released_year'),
   releasedSeason: text('released_season').$type<Season>(),
   gmStatusText: text('gm_status_text'),
-  locationTerritoryId: text('location_territory_id').references(() => territories.id),
-  locationHexId: text('location_hex_id').references(() => mapHexes.id),
-});
+  locationTerritoryId: text('location_territory_id').references(() => territories.id, { onDelete: 'set null' }),
+  locationHexId: text('location_hex_id').references(() => mapHexes.id, { onDelete: 'set null' }),
+}, (table) => ([
+  index('nobles_realm_idx').on(table.realmId),
+  index('nobles_family_idx').on(table.familyId),
+]));
 
 export const noblesRelations = relations(nobles, ({ one, many }) => ({
   family: one(nobleFamilies, { fields: [nobles.familyId], references: [nobleFamilies.id] }),
@@ -451,16 +496,19 @@ export const noblesRelations = relations(nobles, ({ one, many }) => ({
 
 export const armies = sqliteTable('armies', {
   id: text('id').primaryKey(),
-  realmId: text('realm_id').notNull().references(() => realms.id),
-  gosId: text('gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
+  gosId: text('gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id, { onDelete: 'set null' }),
   name: text('name').notNull(),
-  generalId: text('general_id').references(() => nobles.id),
-  locationTerritoryId: text('location_territory_id').notNull().references(() => territories.id),
-  destinationTerritoryId: text('destination_territory_id'),
-  locationHexId: text('location_hex_id').references(() => mapHexes.id),
-  destinationHexId: text('destination_hex_id').references(() => mapHexes.id),
+  generalId: text('general_id').references(() => nobles.id, { onDelete: 'set null' }),
+  locationTerritoryId: text('location_territory_id').notNull().references(() => territories.id, { onDelete: 'cascade' }),
+  destinationTerritoryId: text('destination_territory_id').references(() => territories.id, { onDelete: 'set null' }),
+  locationHexId: text('location_hex_id').references(() => mapHexes.id, { onDelete: 'set null' }),
+  destinationHexId: text('destination_hex_id').references(() => mapHexes.id, { onDelete: 'set null' }),
   movementTurnsRemaining: integer('movement_turns_remaining').default(0).notNull(),
-});
+}, (table) => ([
+  index('armies_realm_idx').on(table.realmId),
+  index('armies_general_idx').on(table.generalId),
+]));
 
 export const armiesRelations = relations(armies, ({ one, many }) => ({
   realm: one(realms, { fields: [armies.realmId], references: [realms.id] }),
@@ -491,18 +539,22 @@ export const armiesRelations = relations(armies, ({ one, many }) => ({
 
 export const fleets = sqliteTable('fleets', {
   id: text('id').primaryKey(),
-  realmId: text('realm_id').notNull().references(() => realms.id),
-  gosId: text('gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
+  gosId: text('gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id, { onDelete: 'set null' }),
   name: text('name').notNull(),
-  admiralId: text('admiral_id').references(() => nobles.id),
-  homeSettlementId: text('home_settlement_id').references(() => settlements.id),
-  locationTerritoryId: text('location_territory_id').notNull().references(() => territories.id),
-  destinationTerritoryId: text('destination_territory_id'),
-  locationHexId: text('location_hex_id').references(() => mapHexes.id),
-  destinationHexId: text('destination_hex_id').references(() => mapHexes.id),
+  admiralId: text('admiral_id').references(() => nobles.id, { onDelete: 'set null' }),
+  homeSettlementId: text('home_settlement_id').references(() => settlements.id, { onDelete: 'set null' }),
+  locationTerritoryId: text('location_territory_id').notNull().references(() => territories.id, { onDelete: 'cascade' }),
+  destinationTerritoryId: text('destination_territory_id').references(() => territories.id, { onDelete: 'set null' }),
+  locationHexId: text('location_hex_id').references(() => mapHexes.id, { onDelete: 'set null' }),
+  destinationHexId: text('destination_hex_id').references(() => mapHexes.id, { onDelete: 'set null' }),
   movementTurnsRemaining: integer('movement_turns_remaining').default(0).notNull(),
   waterZoneType: text('water_zone_type').$type<WaterZoneType>().default('coast').notNull(),
-});
+}, (table) => ([
+  index('fleets_realm_idx').on(table.realmId),
+  index('fleets_admiral_idx').on(table.admiralId),
+  index('fleets_location_territory_idx').on(table.locationTerritoryId),
+]));
 
 export const fleetsRelations = relations(fleets, ({ one, many }) => ({
   realm: one(realms, { fields: [fleets.realmId], references: [realms.id] }),
@@ -533,19 +585,23 @@ export const fleetsRelations = relations(fleets, ({ one, many }) => ({
 
 export const troops = sqliteTable('troops', {
   id: text('id').primaryKey(),
-  realmId: text('realm_id').notNull().references(() => realms.id),
-  gosId: text('gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id),
-  type: text('type').notNull(),
-  class: text('class').notNull(), // Basic | Elite
-  armourType: text('armour_type').notNull(),
-  condition: text('condition').default('Healthy').notNull(),
-  armyId: text('army_id').references(() => armies.id),
-  garrisonSettlementId: text('garrison_settlement_id').references(() => settlements.id),
-  recruitmentSettlementId: text('recruitment_settlement_id').references(() => settlements.id),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
+  gosId: text('gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id, { onDelete: 'set null' }),
+  type: text('type').$type<TroopType>().notNull(),
+  class: text('class').$type<TroopClass>().notNull(), // Basic | Elite
+  armourType: text('armour_type').$type<ArmourType>().notNull(),
+  condition: text('condition').$type<TroopCondition>().default('Healthy').notNull(),
+  armyId: text('army_id').references(() => armies.id, { onDelete: 'set null' }),
+  garrisonSettlementId: text('garrison_settlement_id').references(() => settlements.id, { onDelete: 'set null' }),
+  recruitmentSettlementId: text('recruitment_settlement_id').references(() => settlements.id, { onDelete: 'set null' }),
   recruitmentYear: integer('recruitment_year'),
-  recruitmentSeason: text('recruitment_season'),
+  recruitmentSeason: text('recruitment_season').$type<Season>(),
   recruitmentTurnsRemaining: integer('recruitment_turns_remaining').default(0).notNull(),
-});
+}, (table) => ([
+  index('troops_realm_idx').on(table.realmId),
+  index('troops_army_idx').on(table.armyId),
+  index('troops_garrison_settlement_idx').on(table.garrisonSettlementId),
+]));
 
 export const troopsRelations = relations(troops, ({ one }) => ({
   realm: one(realms, { fields: [troops.realmId], references: [realms.id] }),
@@ -562,19 +618,23 @@ export const troopsRelations = relations(troops, ({ one }) => ({
 
 export const ships = sqliteTable('ships', {
   id: text('id').primaryKey(),
-  realmId: text('realm_id').notNull().references(() => realms.id),
-  gosId: text('gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
+  gosId: text('gos_id').references((): AnySQLiteColumn => guildsOrdersSocieties.id, { onDelete: 'set null' }),
   type: text('type').$type<ShipType>().notNull(),
   class: text('class').$type<ShipClass>().notNull(),
   quality: text('quality').$type<ShipQuality>().notNull(),
   condition: text('condition').$type<ShipCondition>().default('Ready').notNull(),
-  fleetId: text('fleet_id').references(() => fleets.id),
-  garrisonSettlementId: text('garrison_settlement_id').references(() => settlements.id),
-  constructionSettlementId: text('construction_settlement_id').references(() => settlements.id),
+  fleetId: text('fleet_id').references(() => fleets.id, { onDelete: 'set null' }),
+  garrisonSettlementId: text('garrison_settlement_id').references(() => settlements.id, { onDelete: 'set null' }),
+  constructionSettlementId: text('construction_settlement_id').references(() => settlements.id, { onDelete: 'set null' }),
   constructionYear: integer('construction_year'),
   constructionSeason: text('construction_season').$type<Season>(),
   constructionTurnsRemaining: integer('construction_turns_remaining').default(0).notNull(),
-});
+}, (table) => ([
+  index('ships_realm_idx').on(table.realmId),
+  index('ships_fleet_idx').on(table.fleetId),
+  index('ships_garrison_settlement_idx').on(table.garrisonSettlementId),
+]));
 
 export const shipsRelations = relations(ships, ({ one }) => ({
   realm: one(realms, { fields: [ships.realmId], references: [realms.id] }),
@@ -595,12 +655,16 @@ export const shipsRelations = relations(ships, ({ one }) => ({
 
 export const siegeUnits = sqliteTable('siege_units', {
   id: text('id').primaryKey(),
-  realmId: text('realm_id').notNull().references(() => realms.id),
-  type: text('type').notNull(),
-  armyId: text('army_id').references(() => armies.id),
-  garrisonSettlementId: text('garrison_settlement_id').references(() => settlements.id),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
+  type: text('type').$type<SiegeUnitType>().notNull(),
+  armyId: text('army_id').references(() => armies.id, { onDelete: 'set null' }),
+  garrisonSettlementId: text('garrison_settlement_id').references(() => settlements.id, { onDelete: 'set null' }),
   constructionTurnsRemaining: integer('construction_turns_remaining').default(0).notNull(),
-});
+}, (table) => ([
+  index('siege_units_realm_idx').on(table.realmId),
+  index('siege_units_army_idx').on(table.armyId),
+  index('siege_units_garrison_settlement_idx').on(table.garrisonSettlementId),
+]));
 
 export const siegeUnitsRelations = relations(siegeUnits, ({ one }) => ({
   realm: one(realms, { fields: [siegeUnits.realmId], references: [realms.id] }),
@@ -612,18 +676,20 @@ export const siegeUnitsRelations = relations(siegeUnits, ({ one }) => ({
 
 export const tradeRoutes = sqliteTable('trade_routes', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
-  realm1Id: text('realm1_id').notNull().references(() => realms.id),
-  realm2Id: text('realm2_id').notNull().references(() => realms.id),
-  settlement1Id: text('settlement1_id').notNull().references(() => settlements.id),
-  settlement2Id: text('settlement2_id').notNull().references(() => settlements.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  realm1Id: text('realm1_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
+  realm2Id: text('realm2_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
+  settlement1Id: text('settlement1_id').notNull().references(() => settlements.id, { onDelete: 'cascade' }),
+  settlement2Id: text('settlement2_id').notNull().references(() => settlements.id, { onDelete: 'cascade' }),
   isActive: integer('is_active', { mode: 'boolean' }).default(true).notNull(),
   pathMode: text('path_mode').$type<TradeRoutePathMode>().default('land').notNull(),
   productsExported1to2: text('products_exported_1to2').default('[]').notNull(), // JSON
   productsExported2to1: text('products_exported_2to1').default('[]').notNull(), // JSON
   protectedProducts: text('protected_products').default('[]').notNull(), // JSON
   importSelectionState: text('import_selection_state').default('[]').notNull(), // JSON
-});
+}, (table) => ([
+  index('trade_routes_game_idx').on(table.gameId),
+]));
 
 export const tradeRoutesRelations = relations(tradeRoutes, ({ one }) => ({
   game: one(games, { fields: [tradeRoutes.gameId], references: [games.id] }),
@@ -633,30 +699,44 @@ export const tradeRoutesRelations = relations(tradeRoutes, ({ one }) => ({
 
 export const guildsOrdersSocieties = sqliteTable('guilds_orders_societies', {
   id: text('id').primaryKey(),
-  realmId: text('realm_id').notNull().references(() => realms.id),
+  ownerRealmId: text('owner_realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   type: text('type').$type<GOSType>().notNull(),
   focus: text('focus'),
-  leaderId: text('leader_id').references(() => nobles.id),
+  leaderId: text('leader_id').references(() => nobles.id, { onDelete: 'set null' }),
   treasury: integer('treasury').default(0).notNull(),
   creationSource: text('creation_source'),
   monopolyProduct: text('monopoly_product').$type<MonopolyProduct>(),
   alcoveNames: text('alcove_names'),
   centreNames: text('centre_names'),
-  firstBuildingId: text('first_building_id').references((): AnySQLiteColumn => buildings.id),
-});
+  firstBuildingId: text('first_building_id').references((): AnySQLiteColumn => buildings.id, { onDelete: 'set null' }),
+}, (table) => ([
+  index('gos_owner_realm_idx').on(table.ownerRealmId),
+  index('gos_leader_idx').on(table.leaderId),
+]));
 
-export const gosRealms = sqliteTable('gos_realms', {
-  gosId: text('gos_id').notNull().references(() => guildsOrdersSocieties.id),
-  realmId: text('realm_id').notNull().references(() => realms.id),
-}, (table) => ({
-  pk: primaryKey({ columns: [table.gosId, table.realmId], name: 'gos_realms_pk' }),
-  realmIdx: index('gos_realms_realm_idx').on(table.realmId),
-  gosIdx: index('gos_realms_gos_idx').on(table.gosId),
-}));
+export const gosRealmAffiliations = sqliteTable('gos_realm_affiliations', {
+  gosId: text('gos_id').notNull().references(() => guildsOrdersSocieties.id, { onDelete: 'cascade' }),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
+}, (table) => ([
+  primaryKey({ columns: [table.gosId, table.realmId], name: 'gos_realm_affiliations_pk' }),
+  index('gos_realm_affiliations_realm_idx').on(table.realmId),
+]));
+
+export const gosRealmMemberships = sqliteView('gos_realm_memberships', {
+  gosId: text('gos_id').notNull(),
+  realmId: text('realm_id').notNull(),
+  isOwner: integer('is_owner', { mode: 'boolean' }).notNull(),
+}).as(sql`
+  select ${guildsOrdersSocieties.id} as gos_id, ${guildsOrdersSocieties.ownerRealmId} as realm_id, 1 as is_owner
+  from ${guildsOrdersSocieties}
+  union all
+  select ${gosRealmAffiliations.gosId}, ${gosRealmAffiliations.realmId}, 0
+  from ${gosRealmAffiliations}
+`);
 
 export const guildsOrdersSocietiesRelations = relations(guildsOrdersSocieties, ({ one, many }) => ({
-  realm: one(realms, { fields: [guildsOrdersSocieties.realmId], references: [realms.id] }),
+  ownerRealm: one(realms, { fields: [guildsOrdersSocieties.ownerRealmId], references: [realms.id] }),
   leader: one(nobles, {
     fields: [guildsOrdersSocieties.leaderId],
     references: [nobles.id],
@@ -674,36 +754,40 @@ export const guildsOrdersSocietiesRelations = relations(guildsOrdersSocieties, (
   armies: many(armies, { relationName: 'gos_armies' }),
   ships: many(ships, { relationName: 'gos_ships' }),
   fleets: many(fleets, { relationName: 'gos_fleets' }),
-  realmMemberships: many(gosRealms),
+  realmAffiliations: many(gosRealmAffiliations),
   nobleTitles: many(nobleTitles),
   governanceEvents: many(governanceEvents),
 }));
 
-export const gosRealmsRelations = relations(gosRealms, ({ one }) => ({
-  gos: one(guildsOrdersSocieties, { fields: [gosRealms.gosId], references: [guildsOrdersSocieties.id] }),
-  realm: one(realms, { fields: [gosRealms.realmId], references: [realms.id] }),
+export const gosRealmAffiliationsRelations = relations(gosRealmAffiliations, ({ one }) => ({
+  gos: one(guildsOrdersSocieties, { fields: [gosRealmAffiliations.gosId], references: [guildsOrdersSocieties.id] }),
+  realm: one(realms, { fields: [gosRealmAffiliations.realmId], references: [realms.id] }),
 }));
 
 // --- NOBLE TITLES ---
 
 export const nobleTitles = sqliteTable('noble_titles', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
-  realmId: text('realm_id').notNull().references(() => realms.id),
-  nobleId: text('noble_id').notNull().references(() => nobles.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
+  nobleId: text('noble_id').notNull().references(() => nobles.id, { onDelete: 'cascade' }),
   type: text('type').$type<NobleTitleType>().notNull(),
   label: text('label').notNull(),
-  settlementId: text('settlement_id').references(() => settlements.id),
-  armyId: text('army_id').references(() => armies.id),
-  fleetId: text('fleet_id').references(() => fleets.id),
-  gosId: text('gos_id').references(() => guildsOrdersSocieties.id),
+  settlementId: text('settlement_id').references(() => settlements.id, { onDelete: 'set null' }),
+  armyId: text('army_id').references(() => armies.id, { onDelete: 'set null' }),
+  fleetId: text('fleet_id').references(() => fleets.id, { onDelete: 'set null' }),
+  gosId: text('gos_id').references(() => guildsOrdersSocieties.id, { onDelete: 'set null' }),
   isActive: integer('is_active', { mode: 'boolean' }).default(true).notNull(),
   grantedYear: integer('granted_year').notNull(),
   grantedSeason: text('granted_season').$type<Season>().notNull(),
   revokedYear: integer('revoked_year'),
   revokedSeason: text('revoked_season').$type<Season>(),
   notes: text('notes'),
-});
+}, (table) => ([
+  index('noble_titles_game_idx').on(table.gameId),
+  index('noble_titles_realm_idx').on(table.realmId),
+  index('noble_titles_noble_idx').on(table.nobleId),
+]));
 
 export const nobleTitlesRelations = relations(nobleTitles, ({ one }) => ({
   game: one(games, { fields: [nobleTitles.gameId], references: [games.id] }),
@@ -719,22 +803,24 @@ export const nobleTitlesRelations = relations(nobleTitles, ({ one }) => ({
 
 export const governanceEvents = sqliteTable('governance_events', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
-  realmId: text('realm_id').notNull().references(() => realms.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
   year: integer('year').notNull(),
   season: text('season').$type<Season>().notNull(),
   eventType: text('event_type').$type<GovernanceEventType>().notNull(),
-  nobleId: text('noble_id').references(() => nobles.id),
-  relatedNobleId: text('related_noble_id').references(() => nobles.id),
-  settlementId: text('settlement_id').references(() => settlements.id),
-  armyId: text('army_id').references(() => armies.id),
-  fleetId: text('fleet_id').references(() => fleets.id),
-  gosId: text('gos_id').references(() => guildsOrdersSocieties.id),
+  nobleId: text('noble_id').references(() => nobles.id, { onDelete: 'set null' }),
+  relatedNobleId: text('related_noble_id').references(() => nobles.id, { onDelete: 'set null' }),
+  settlementId: text('settlement_id').references(() => settlements.id, { onDelete: 'set null' }),
+  armyId: text('army_id').references(() => armies.id, { onDelete: 'set null' }),
+  fleetId: text('fleet_id').references(() => fleets.id, { onDelete: 'set null' }),
+  gosId: text('gos_id').references(() => guildsOrdersSocieties.id, { onDelete: 'set null' }),
   payload: text('payload').default('{}').notNull(),
   description: text('description').notNull(),
-  createdByRole: text('created_by_role').notNull(),
-  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
-});
+  createdByRole: text('created_by_role').$type<ActionAuthorRole | 'system'>().notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()).notNull(),
+}, (table) => ([
+  index('governance_events_realm_turn_idx').on(table.gameId, table.realmId, table.year, table.season),
+]));
 
 export const governanceEventsRelations = relations(governanceEvents, ({ one }) => ({
   game: one(games, { fields: [governanceEvents.gameId], references: [games.id] }),
@@ -759,8 +845,8 @@ export const governanceEventsRelations = relations(governanceEvents, ({ one }) =
 
 export const turnReports = sqliteTable('turn_reports', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
-  realmId: text('realm_id').notNull().references(() => realms.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
   year: integer('year').notNull(),
   season: text('season').$type<Season>().notNull(),
   status: text('status').$type<ReportStatus>().default('draft').notNull(),
@@ -772,13 +858,14 @@ export const turnReports = sqliteTable('turn_reports', {
     table.year,
     table.season,
   ),
+  index('turn_reports_realm_idx').on(table.realmId),
 ]));
 
 export const turnActions = sqliteTable('turn_actions', {
   id: text('id').primaryKey(),
-  turnReportId: text('turn_report_id').notNull().references(() => turnReports.id),
-  gameId: text('game_id').notNull().references(() => games.id),
-  realmId: text('realm_id').notNull().references(() => realms.id),
+  turnReportId: text('turn_report_id').notNull().references(() => turnReports.id, { onDelete: 'cascade' }),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
   year: integer('year').notNull(),
   season: text('season').$type<Season>().notNull(),
   kind: text('kind').$type<ActionKind>().notNull(),
@@ -787,25 +874,25 @@ export const turnActions = sqliteTable('turn_actions', {
   sortOrder: integer('sort_order').default(0).notNull(),
   description: text('description').default('').notNull(),
   actionWords: text('action_words').default('[]').notNull(),
-  targetRealmId: text('target_realm_id'),
-  assignedNobleId: text('assigned_noble_id'),
+  targetRealmId: text('target_realm_id').references(() => realms.id, { onDelete: 'set null' }),
+  assignedNobleId: text('assigned_noble_id').references(() => nobles.id, { onDelete: 'set null' }),
   triggerCondition: text('trigger_condition'),
   financialType: text('financial_type'),
-  buildingType: text('building_type'),
-  troopType: text('troop_type'),
+  buildingType: text('building_type').$type<BuildingType>(),
+  troopType: text('troop_type').$type<TroopType>(),
   shipType: text('ship_type').$type<ShipType>(),
-  fleetId: text('fleet_id'),
-  settlementId: text('settlement_id'),
-  territoryId: text('territory_id'),
+  fleetId: text('fleet_id').references(() => fleets.id, { onDelete: 'set null' }),
+  settlementId: text('settlement_id').references(() => settlements.id, { onDelete: 'set null' }),
+  territoryId: text('territory_id').references(() => territories.id, { onDelete: 'set null' }),
   material: text('material').$type<FortificationMaterial>(),
   wallSize: text('wall_size').$type<BuildingSize>(),
-  ownerGosId: text('owner_gos_id'),
-  allottedGosId: text('allotted_gos_id'),
+  ownerGosId: text('owner_gos_id').references(() => guildsOrdersSocieties.id, { onDelete: 'set null' }),
+  allottedGosId: text('allotted_gos_id').references(() => guildsOrdersSocieties.id, { onDelete: 'set null' }),
   locationType: text('location_type').$type<BuildingLocationType>(),
   buildingSize: text('building_size').$type<BuildingSize>(),
   takesBuildingSlot: integer('takes_building_slot', { mode: 'boolean' }),
   constructionTurns: integer('construction_turns'),
-  taxType: text('tax_type'),
+  taxType: text('tax_type').$type<TaxType>(),
   technicalKnowledgeKey: text('technical_knowledge_key').$type<TechnicalKnowledgeKey>(),
   cost: integer('cost').default(0).notNull(),
   resolutionSummary: text('resolution_summary'),
@@ -814,7 +901,7 @@ export const turnActions = sqliteTable('turn_actions', {
   submittedBy: text('submitted_by'),
   executedAt: integer('executed_at', { mode: 'timestamp' }),
   executedBy: text('executed_by'),
-  spawnedEventId: text('spawned_event_id'),
+  spawnedEventId: text('spawned_event_id').references((): AnySQLiteColumn => turnEvents.id, { onDelete: 'set null' }),
   createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()).notNull(),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date()).notNull(),
 }, (table) => ([
@@ -826,7 +913,7 @@ export const turnActions = sqliteTable('turn_actions', {
 
 export const actionComments = sqliteTable('action_comments', {
   id: text('id').primaryKey(),
-  actionId: text('action_id').notNull().references(() => turnActions.id),
+  actionId: text('action_id').notNull().references(() => turnActions.id, { onDelete: 'cascade' }),
   authorRole: text('author_role').$type<ActionAuthorRole>().notNull(),
   authorLabel: text('author_label').notNull(),
   body: text('body').notNull(),
@@ -856,10 +943,10 @@ export const actionCommentsRelations = relations(actionComments, ({ one }) => ({
 
 export const turnEvents = sqliteTable('turn_events', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
   year: integer('year').notNull(),
   season: text('season').$type<Season>().notNull(),
-  realmId: text('realm_id').references(() => realms.id),
+  realmId: text('realm_id').references(() => realms.id, { onDelete: 'set null' }),
   kind: text('kind').$type<TurnEventKind>().notNull(),
   status: text('status').$type<TurnEventStatus>().notNull(),
   title: text('title'),
@@ -882,12 +969,12 @@ export const turnEventsRelations = relations(turnEvents, ({ one }) => ({
 
 export const nobleGrievances = sqliteTable('noble_grievances', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
-  realmId: text('realm_id').notNull().references(() => realms.id),
-  nobleId: text('noble_id').notNull().references(() => nobles.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
+  nobleId: text('noble_id').notNull().references(() => nobles.id, { onDelete: 'cascade' }),
   kind: text('kind').notNull(),
   severity: integer('severity').notNull(),
-  sourceSettlementId: text('source_settlement_id').references(() => settlements.id),
+  sourceSettlementId: text('source_settlement_id').references(() => settlements.id, { onDelete: 'set null' }),
   sourceTitle: text('source_title'),
   notes: text('notes'),
   startedYear: integer('started_year').notNull(),
@@ -918,9 +1005,9 @@ export const nobleGrievancesRelations = relations(nobleGrievances, ({ one }) => 
 
 export const gosUnrestStates = sqliteTable('gos_unrest_states', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
-  realmId: text('realm_id').notNull().references(() => realms.id),
-  gosId: text('gos_id').notNull().references(() => guildsOrdersSocieties.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
+  gosId: text('gos_id').notNull().references(() => guildsOrdersSocieties.id, { onDelete: 'cascade' }),
   kind: text('kind').notNull(),
   severity: integer('severity').notNull(),
   notes: text('notes'),
@@ -950,18 +1037,18 @@ export const gosUnrestStatesRelations = relations(gosUnrestStates, ({ one }) => 
 
 export const economicSnapshots = sqliteTable('economic_snapshots', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
-  realmId: text('realm_id').notNull().references(() => realms.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
   year: integer('year').notNull(),
-  season: text('season').notNull(),
+  season: text('season').$type<Season>().notNull(),
   openingTreasury: integer('opening_treasury').notNull(),
   totalRevenue: integer('total_revenue').notNull(),
   totalCosts: integer('total_costs').notNull(),
   netChange: integer('net_change').notNull(),
   closingTreasury: integer('closing_treasury').notNull(),
-  taxTypeApplied: text('tax_type_applied').notNull(),
+  taxTypeApplied: text('tax_type_applied').$type<TaxType>().notNull(),
   summary: text('summary').default('{}').notNull(),
-  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()).notNull(),
 }, (table) => ([
   uniqueIndex('economic_snapshots_game_realm_turn_unique').on(
     table.gameId,
@@ -969,6 +1056,7 @@ export const economicSnapshots = sqliteTable('economic_snapshots', {
     table.year,
     table.season,
   ),
+  index('economic_snapshots_realm_idx').on(table.realmId),
 ]));
 
 export const economicSnapshotsRelations = relations(economicSnapshots, ({ one, many }) => ({
@@ -979,25 +1067,28 @@ export const economicSnapshotsRelations = relations(economicSnapshots, ({ one, m
 
 export const economicEntries = sqliteTable('economic_entries', {
   id: text('id').primaryKey(),
-  snapshotId: text('snapshot_id').notNull().references(() => economicSnapshots.id),
-  gameId: text('game_id').notNull().references(() => games.id),
-  realmId: text('realm_id').notNull().references(() => realms.id),
+  snapshotId: text('snapshot_id').notNull().references(() => economicSnapshots.id, { onDelete: 'cascade' }),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  realmId: text('realm_id').notNull().references(() => realms.id, { onDelete: 'cascade' }),
   year: integer('year').notNull(),
-  season: text('season').notNull(),
+  season: text('season').$type<Season>().notNull(),
   kind: text('kind').notNull(),
   category: text('category').notNull(),
   label: text('label').notNull(),
   amount: integer('amount').notNull(),
-  settlementId: text('settlement_id'),
-  buildingId: text('building_id'),
-  troopId: text('troop_id'),
-  shipId: text('ship_id'),
-  siegeUnitId: text('siege_unit_id'),
-  tradeRouteId: text('trade_route_id'),
-  reportId: text('report_id'),
+  settlementId: text('settlement_id').references(() => settlements.id, { onDelete: 'set null' }),
+  buildingId: text('building_id').references(() => buildings.id, { onDelete: 'set null' }),
+  troopId: text('troop_id').references(() => troops.id, { onDelete: 'set null' }),
+  shipId: text('ship_id').references(() => ships.id, { onDelete: 'set null' }),
+  siegeUnitId: text('siege_unit_id').references(() => siegeUnits.id, { onDelete: 'set null' }),
+  tradeRouteId: text('trade_route_id').references(() => tradeRoutes.id, { onDelete: 'set null' }),
+  reportId: text('report_id').references(() => turnReports.id, { onDelete: 'set null' }),
   metadata: text('metadata').default('{}').notNull(),
-  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
-});
+  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()).notNull(),
+}, (table) => ([
+  index('economic_entries_snapshot_idx').on(table.snapshotId),
+  index('economic_entries_game_realm_idx').on(table.gameId, table.realmId),
+]));
 
 export const economicEntriesRelations = relations(economicEntries, ({ one }) => ({
   snapshot: one(economicSnapshots, { fields: [economicEntries.snapshotId], references: [economicSnapshots.id] }),
@@ -1007,15 +1098,17 @@ export const economicEntriesRelations = relations(economicEntries, ({ one }) => 
 
 export const turnResolutions = sqliteTable('turn_resolutions', {
   id: text('id').primaryKey(),
-  gameId: text('game_id').notNull().references(() => games.id),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
   year: integer('year').notNull(),
-  season: text('season').notNull(),
+  season: text('season').$type<Season>().notNull(),
   idempotencyKey: text('idempotency_key'),
   result: text('result').default('{}').notNull(),
-  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
+  createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()).notNull(),
 }, (table) => ([
   uniqueIndex('turn_resolutions_game_turn_unique').on(table.gameId, table.year, table.season),
-  uniqueIndex('turn_resolutions_game_idempotency_unique').on(table.gameId, table.idempotencyKey),
+  uniqueIndex('turn_resolutions_game_idempotency_unique')
+    .on(table.gameId, table.idempotencyKey)
+    .where(sql`${table.idempotencyKey} IS NOT NULL`),
 ]));
 
 export const turnResolutionsRelations = relations(turnResolutions, ({ one }) => ({

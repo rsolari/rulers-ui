@@ -2,13 +2,13 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { initializeDatabaseSchema } from '@/db/bootstrap';
+import { migrateDatabase } from '@/db/migrate';
 import * as schema from '@/db/schema';
 import { computeGuildIncomeMap, creditGosTurnIncome, seedGosStartingTreasuries } from './gos-income';
 
 function createTestDatabase() {
   const sqlite = new Database(':memory:');
-  initializeDatabaseSchema(sqlite);
+  migrateDatabase(sqlite);
   return drizzle(sqlite, { schema });
 }
 
@@ -44,22 +44,18 @@ describe('seedGosStartingTreasuries', () => {
     db.insert(schema.guildsOrdersSocieties).values([
       {
         id: 'guild-1',
-        realmId: 'realm-1',
+        ownerRealmId: 'realm-1',
         name: 'Masons Guild',
         type: 'Guild',
         treasury: 0,
       },
       {
         id: 'order-1',
-        realmId: 'realm-1',
+        ownerRealmId: 'realm-1',
         name: 'Order of Stone',
         type: 'Order',
         treasury: 2000,
       },
-    ]).run();
-    db.insert(schema.gosRealms).values([
-      { gosId: 'guild-1', realmId: 'realm-1' },
-      { gosId: 'order-1', realmId: 'realm-1' },
     ]).run();
     db.insert(schema.resourceSites).values({
       id: 'resource-1',
@@ -116,12 +112,14 @@ function seedGame(db: TestDB) {
   ]).run();
 }
 
-function createGuild(db: TestDB, id: string, realmId: string, monopolyProduct: string | null, realmIds: string[] = [realmId]) {
+function createGuild(db: TestDB, id: string, ownerRealmId: string, monopolyProduct: string | null, affiliationRealmIds: string[] = []) {
   db.insert(schema.guildsOrdersSocieties).values({
-    id, realmId, name: id, type: 'Guild', treasury: 0, monopolyProduct: monopolyProduct as never,
+    id, ownerRealmId, name: id, type: 'Guild', treasury: 0, monopolyProduct: monopolyProduct as never,
   }).run();
-  for (const rid of realmIds) {
-    db.insert(schema.gosRealms).values({ gosId: id, realmId: rid }).run();
+  if (affiliationRealmIds.length > 0) {
+    db.insert(schema.gosRealmAffiliations).values(
+      affiliationRealmIds.map((realmId) => ({ gosId: id, realmId })),
+    ).run();
   }
 }
 
@@ -171,7 +169,7 @@ describe('computeGuildIncomeMap', () => {
   it('ignores monopoly-matching sites outside the guild`s operating realms', () => {
     const db = createTestDatabase();
     seedGame(db);
-    createGuild(db, 'brewers', 'r1', 'Timber', ['r1']);
+    createGuild(db, 'brewers', 'r1', 'Timber');
     db.insert(schema.resourceSites).values({
       id: 'rs2', territoryId: 't2', settlementId: 's2',
       resourceType: 'Timber', rarity: 'Common',
@@ -203,7 +201,7 @@ describe('computeGuildIncomeMap', () => {
   it('pays food monopolies per food produced in its operating realms', () => {
     const db = createTestDatabase();
     seedGame(db);
-    createGuild(db, 'bakers', 'r1', 'Food', ['r1']);
+    createGuild(db, 'bakers', 'r1', 'Food');
     // Town has 6 empty building slots → 6 food produced in r1
     const income = computeGuildIncomeMap(db, 'g1');
 
@@ -214,7 +212,7 @@ describe('computeGuildIncomeMap', () => {
   it('food guild operating in both realms earns food income from both', () => {
     const db = createTestDatabase();
     seedGame(db);
-    createGuild(db, 'bakers', 'r1', 'Food', ['r1', 'r2']);
+    createGuild(db, 'bakers', 'r1', 'Food', ['r2']);
 
     const income = computeGuildIncomeMap(db, 'g1');
 

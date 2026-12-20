@@ -1,12 +1,16 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { ValidationError } from '@/lib/api-errors';
 import { requireRealmOwner, resolveSessionFromCookies } from '@/lib/auth';
 import { getEconomyHistory } from '@/lib/economy-service';
+import { handleApiError } from '@/lib/route-handler';
 import type { Season } from '@/types/game';
+
+const seasonSchema = z.enum(['Spring', 'Summer', 'Autumn', 'Winter']);
 
 export async function GET(
   request: Request,
-  { params }: { params: Promise<{ gameId: string }> }
+  { params }: { params: Promise<{ gameId: string }> },
 ) {
   try {
     const { gameId } = await params;
@@ -29,18 +33,32 @@ export async function GET(
 
     const yearParam = url.searchParams.get('year');
     const seasonParam = url.searchParams.get('season');
-    const year = yearParam ? Number(yearParam) : undefined;
-    const season = seasonParam ? seasonParam as Season : undefined;
+
+    let year: number | undefined;
+    if (yearParam !== null) {
+      const parsedYear = Number(yearParam);
+      if (!yearParam.trim() || !Number.isInteger(parsedYear)) {
+        throw new ValidationError('Invalid year parameter');
+      }
+      year = parsedYear;
+    }
+
+    let season: Season | undefined;
+    if (seasonParam !== null) {
+      const parsedSeason = seasonSchema.safeParse(seasonParam);
+      if (!parsedSeason.success) {
+        throw new ValidationError('Invalid season parameter');
+      }
+      season = parsedSeason.data;
+    }
 
     const result = getEconomyHistory(gameId, effectiveRealmId, {
-      year: Number.isFinite(year) ? year : undefined,
+      year,
       season,
     });
 
     return NextResponse.json(result);
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

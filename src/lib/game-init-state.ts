@@ -3,7 +3,7 @@ import { db } from '@/db';
 import {
   armies,
   games,
-  gosRealms,
+  gosRealmMemberships,
   nobles,
   playerSlots,
   realms,
@@ -11,16 +11,7 @@ import {
   siegeUnits,
   troops,
 } from '@/db/schema';
-import type { GameInitState, GamePhase, GMSetupState, PlayerSetupState } from '@/types/game';
-
-export const INIT_STATE_TO_LEGACY_PHASE: Record<GameInitState, GamePhase> = {
-  gm_world_setup: 'Setup',
-  player_invites_open: 'RealmCreation',
-  parallel_final_setup: 'RealmCreation',
-  ready_to_start: 'RealmCreation',
-  active: 'Active',
-  completed: 'Completed',
-};
+import type { GameInitState, GMSetupState, PlayerSetupState } from '@/types/game';
 
 const PLAYER_SETUP_REQUIREMENT_LABELS = {
   realmCreated: 'realm created',
@@ -89,10 +80,6 @@ export function derivePlayerSetupState(args: {
   }
 
   return 'ruler_created';
-}
-
-export function toLegacyGamePhase(initState: GameInitState): GamePhase {
-  return INIT_STATE_TO_LEGACY_PHASE[initState];
 }
 
 export function canPlayersJoin(initState: GameInitState) {
@@ -173,8 +160,8 @@ async function getPlayerSetupStatuses(gameId: string): Promise<PlayerSetupStatus
       : Promise.resolve([]),
     realmIds.length > 0
       ? db.select({
-        realmId: gosRealms.realmId,
-      }).from(gosRealms).where(inArray(gosRealms.realmId, realmIds))
+        realmId: gosRealmMemberships.realmId,
+      }).from(gosRealmMemberships).where(inArray(gosRealmMemberships.realmId, realmIds))
       : Promise.resolve([]),
     realmIds.length > 0
       ? db.select({
@@ -317,14 +304,13 @@ export async function recomputeGameInitState(gameId: string) {
     playerSetupStates: setupStatuses.map((status) => status.setupState),
   });
 
-  if (nextInitState === game.initState && toLegacyGamePhase(nextInitState) === game.gamePhase) {
+  if (nextInitState === game.initState) {
     return game;
   }
 
   await db.update(games)
     .set({
       initState: nextInitState,
-      gamePhase: toLegacyGamePhase(nextInitState),
     })
     .where(eq(games.id, gameId));
 

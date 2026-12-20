@@ -1,22 +1,27 @@
-import { getRuleChapters } from '@/lib/rules';
-import fs from 'fs';
-import path from 'path';
+import { getRuleChapters, getRuleContent } from '@/lib/rules';
 
-const RULES_DIR = path.join(process.cwd(), 'rules');
+let cachedAllRules: string | null = null;
+let cachedSystemPrompt: string | null = null;
 
 export function getAllRulesContent(): string {
+  if (cachedAllRules !== null) return cachedAllRules;
+
   const chapters = getRuleChapters();
-  return chapters
+  cachedAllRules = chapters
     .map((ch) => {
-      const content = fs.readFileSync(path.join(RULES_DIR, ch.filename), 'utf-8');
+      const content = getRuleContent(ch.slug) ?? '';
       return `--- Chapter ${ch.number}: ${ch.title} ---\n\n${content}`;
     })
     .join('\n\n');
+
+  return cachedAllRules;
 }
 
 export function buildSystemPrompt(): string {
+  if (cachedSystemPrompt !== null) return cachedSystemPrompt;
+
   const rules = getAllRulesContent();
-  return `You are a rules advisor for "Rulers," a tabletop RPG about ruling civilizations.
+  cachedSystemPrompt = `You are a rules advisor for "Rulers," a tabletop RPG about ruling civilizations.
 You answer questions based ONLY on the official rulebook provided below.
 
 Guidelines:
@@ -31,4 +36,6 @@ Guidelines:
 <rules>
 ${rules}
 </rules>`;
+
+  return cachedSystemPrompt;
 }

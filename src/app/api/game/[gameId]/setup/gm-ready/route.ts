@@ -1,7 +1,7 @@
 import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
 import { requireGM, requireInitState } from '@/lib/auth';
-import { getGameSetupReadiness, setGMSetupState, toLegacyGamePhase } from '@/lib/game-init-state';
+import { getGameSetupReadiness, setGMSetupState } from '@/lib/game-init-state';
 
 export async function POST(
   _request: Request,
@@ -21,7 +21,6 @@ export async function POST(
       gameId,
       initState: game.initState,
       gmSetupState: game.gmSetupState,
-      gamePhase: toLegacyGamePhase(game.initState),
       blockers: game.initState === 'ready_to_start'
         ? []
         : (await getGameSetupReadiness(gameId))?.blockers.map((blocker) => ({

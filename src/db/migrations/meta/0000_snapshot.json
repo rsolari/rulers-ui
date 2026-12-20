@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "978bd629-3e0f-476c-9dc7-9a5f69b4b412",
+  "id": "2cbcdf0a-dcd8-408d-8c27-97fa33e102b9",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "action_comments": {
@@ -71,7 +71,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -154,7 +154,22 @@
           "default": 0
         }
       },
-      "indexes": {},
+      "indexes": {
+        "armies_realm_idx": {
+          "name": "armies_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
+        },
+        "armies_general_idx": {
+          "name": "armies_general_idx",
+          "columns": [
+            "general_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "armies_realm_id_realms_id_fk": {
           "name": "armies_realm_id_realms_id_fk",
@@ -166,7 +181,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "armies_gos_id_guilds_orders_societies_id_fk": {
@@ -179,7 +194,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "armies_general_id_nobles_id_fk": {
@@ -192,7 +207,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "armies_location_territory_id_territories_id_fk": {
@@ -205,7 +220,20 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "armies_destination_territory_id_territories_id_fk": {
+          "name": "armies_destination_territory_id_territories_id_fk",
+          "tableFrom": "armies",
+          "tableTo": "territories",
+          "columnsFrom": [
+            "destination_territory_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "armies_location_hex_id_map_hexes_id_fk": {
@@ -218,7 +246,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "armies_destination_hex_id_map_hexes_id_fk": {
@@ -231,7 +259,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -360,7 +388,29 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "buildings_settlement_idx": {
+          "name": "buildings_settlement_idx",
+          "columns": [
+            "settlement_id"
+          ],
+          "isUnique": false
+        },
+        "buildings_territory_idx": {
+          "name": "buildings_territory_idx",
+          "columns": [
+            "territory_id"
+          ],
+          "isUnique": false
+        },
+        "buildings_owner_gos_idx": {
+          "name": "buildings_owner_gos_idx",
+          "columns": [
+            "owner_gos_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "buildings_settlement_id_settlements_id_fk": {
           "name": "buildings_settlement_id_settlements_id_fk",
@@ -372,7 +422,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "buildings_territory_id_territories_id_fk": {
@@ -385,7 +435,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "buildings_hex_id_map_hexes_id_fk": {
@@ -398,7 +448,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "buildings_owner_gos_id_guilds_orders_societies_id_fk": {
@@ -411,7 +461,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "buildings_allotted_gos_id_guilds_orders_societies_id_fk": {
@@ -424,7 +474,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -526,6 +576,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "ship_id": {
+          "name": "ship_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "siege_unit_id": {
           "name": "siege_unit_id",
           "type": "text",
@@ -559,11 +616,27 @@
           "name": "created_at",
           "type": "integer",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "economic_entries_snapshot_idx": {
+          "name": "economic_entries_snapshot_idx",
+          "columns": [
+            "snapshot_id"
+          ],
+          "isUnique": false
+        },
+        "economic_entries_game_realm_idx": {
+          "name": "economic_entries_game_realm_idx",
+          "columns": [
+            "game_id",
+            "realm_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "economic_entries_snapshot_id_economic_snapshots_id_fk": {
           "name": "economic_entries_snapshot_id_economic_snapshots_id_fk",
@@ -575,7 +648,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "economic_entries_game_id_games_id_fk": {
@@ -588,7 +661,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "economic_entries_realm_id_realms_id_fk": {
@@ -601,7 +674,98 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "economic_entries_settlement_id_settlements_id_fk": {
+          "name": "economic_entries_settlement_id_settlements_id_fk",
+          "tableFrom": "economic_entries",
+          "tableTo": "settlements",
+          "columnsFrom": [
+            "settlement_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "economic_entries_building_id_buildings_id_fk": {
+          "name": "economic_entries_building_id_buildings_id_fk",
+          "tableFrom": "economic_entries",
+          "tableTo": "buildings",
+          "columnsFrom": [
+            "building_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "economic_entries_troop_id_troops_id_fk": {
+          "name": "economic_entries_troop_id_troops_id_fk",
+          "tableFrom": "economic_entries",
+          "tableTo": "troops",
+          "columnsFrom": [
+            "troop_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "economic_entries_ship_id_ships_id_fk": {
+          "name": "economic_entries_ship_id_ships_id_fk",
+          "tableFrom": "economic_entries",
+          "tableTo": "ships",
+          "columnsFrom": [
+            "ship_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "economic_entries_siege_unit_id_siege_units_id_fk": {
+          "name": "economic_entries_siege_unit_id_siege_units_id_fk",
+          "tableFrom": "economic_entries",
+          "tableTo": "siege_units",
+          "columnsFrom": [
+            "siege_unit_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "economic_entries_trade_route_id_trade_routes_id_fk": {
+          "name": "economic_entries_trade_route_id_trade_routes_id_fk",
+          "tableFrom": "economic_entries",
+          "tableTo": "trade_routes",
+          "columnsFrom": [
+            "trade_route_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "economic_entries_report_id_turn_reports_id_fk": {
+          "name": "economic_entries_report_id_turn_reports_id_fk",
+          "tableFrom": "economic_entries",
+          "tableTo": "turn_reports",
+          "columnsFrom": [
+            "report_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -701,7 +865,7 @@
           "name": "created_at",
           "type": "integer",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "autoincrement": false
         }
       },
@@ -715,6 +879,13 @@
             "season"
           ],
           "isUnique": true
+        },
+        "economic_snapshots_realm_idx": {
+          "name": "economic_snapshots_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -728,7 +899,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "economic_snapshots_realm_id_realms_id_fk": {
@@ -741,7 +912,230 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "fleets": {
+      "name": "fleets",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "realm_id": {
+          "name": "realm_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "gos_id": {
+          "name": "gos_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "admiral_id": {
+          "name": "admiral_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "home_settlement_id": {
+          "name": "home_settlement_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "location_territory_id": {
+          "name": "location_territory_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "destination_territory_id": {
+          "name": "destination_territory_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "location_hex_id": {
+          "name": "location_hex_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "destination_hex_id": {
+          "name": "destination_hex_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "movement_turns_remaining": {
+          "name": "movement_turns_remaining",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "water_zone_type": {
+          "name": "water_zone_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'coast'"
+        }
+      },
+      "indexes": {
+        "fleets_realm_idx": {
+          "name": "fleets_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
+        },
+        "fleets_admiral_idx": {
+          "name": "fleets_admiral_idx",
+          "columns": [
+            "admiral_id"
+          ],
+          "isUnique": false
+        },
+        "fleets_location_territory_idx": {
+          "name": "fleets_location_territory_idx",
+          "columns": [
+            "location_territory_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "fleets_realm_id_realms_id_fk": {
+          "name": "fleets_realm_id_realms_id_fk",
+          "tableFrom": "fleets",
+          "tableTo": "realms",
+          "columnsFrom": [
+            "realm_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "fleets_gos_id_guilds_orders_societies_id_fk": {
+          "name": "fleets_gos_id_guilds_orders_societies_id_fk",
+          "tableFrom": "fleets",
+          "tableTo": "guilds_orders_societies",
+          "columnsFrom": [
+            "gos_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "fleets_admiral_id_nobles_id_fk": {
+          "name": "fleets_admiral_id_nobles_id_fk",
+          "tableFrom": "fleets",
+          "tableTo": "nobles",
+          "columnsFrom": [
+            "admiral_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "fleets_home_settlement_id_settlements_id_fk": {
+          "name": "fleets_home_settlement_id_settlements_id_fk",
+          "tableFrom": "fleets",
+          "tableTo": "settlements",
+          "columnsFrom": [
+            "home_settlement_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "fleets_location_territory_id_territories_id_fk": {
+          "name": "fleets_location_territory_id_territories_id_fk",
+          "tableFrom": "fleets",
+          "tableTo": "territories",
+          "columnsFrom": [
+            "location_territory_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "fleets_destination_territory_id_territories_id_fk": {
+          "name": "fleets_destination_territory_id_territories_id_fk",
+          "tableFrom": "fleets",
+          "tableTo": "territories",
+          "columnsFrom": [
+            "destination_territory_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "fleets_location_hex_id_map_hexes_id_fk": {
+          "name": "fleets_location_hex_id_map_hexes_id_fk",
+          "tableFrom": "fleets",
+          "tableTo": "map_hexes",
+          "columnsFrom": [
+            "location_hex_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "fleets_destination_hex_id_map_hexes_id_fk": {
+          "name": "fleets_destination_hex_id_map_hexes_id_fk",
+          "tableFrom": "fleets",
+          "tableTo": "map_hexes",
+          "columnsFrom": [
+            "destination_hex_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -808,7 +1202,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -846,14 +1240,6 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
-        },
-        "game_phase": {
-          "name": "game_phase",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'Setup'"
         },
         "init_state": {
           "name": "init_state",
@@ -899,7 +1285,7 @@
           "name": "created_at",
           "type": "integer",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "autoincrement": false
         }
       },
@@ -921,6 +1307,73 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "gos_realm_affiliations": {
+      "name": "gos_realm_affiliations",
+      "columns": {
+        "gos_id": {
+          "name": "gos_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "realm_id": {
+          "name": "realm_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "gos_realm_affiliations_realm_idx": {
+          "name": "gos_realm_affiliations_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "gos_realm_affiliations_gos_id_guilds_orders_societies_id_fk": {
+          "name": "gos_realm_affiliations_gos_id_guilds_orders_societies_id_fk",
+          "tableFrom": "gos_realm_affiliations",
+          "tableTo": "guilds_orders_societies",
+          "columnsFrom": [
+            "gos_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "gos_realm_affiliations_realm_id_realms_id_fk": {
+          "name": "gos_realm_affiliations_realm_id_realms_id_fk",
+          "tableFrom": "gos_realm_affiliations",
+          "tableTo": "realms",
+          "columnsFrom": [
+            "realm_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "gos_realm_affiliations_pk": {
+          "columns": [
+            "gos_id",
+            "realm_id"
+          ],
+          "name": "gos_realm_affiliations_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
@@ -1051,7 +1504,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "gos_unrest_states_realm_id_realms_id_fk": {
@@ -1064,7 +1517,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "gos_unrest_states_gos_id_guilds_orders_societies_id_fk": {
@@ -1077,7 +1530,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -1158,6 +1611,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "fleet_id": {
+          "name": "fleet_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "gos_id": {
           "name": "gos_id",
           "type": "text",
@@ -1191,11 +1651,22 @@
           "name": "created_at",
           "type": "integer",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "governance_events_realm_turn_idx": {
+          "name": "governance_events_realm_turn_idx",
+          "columns": [
+            "game_id",
+            "realm_id",
+            "year",
+            "season"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "governance_events_game_id_games_id_fk": {
           "name": "governance_events_game_id_games_id_fk",
@@ -1207,7 +1678,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "governance_events_realm_id_realms_id_fk": {
@@ -1220,7 +1691,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "governance_events_noble_id_nobles_id_fk": {
@@ -1233,7 +1704,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "governance_events_related_noble_id_nobles_id_fk": {
@@ -1246,7 +1717,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "governance_events_settlement_id_settlements_id_fk": {
@@ -1259,7 +1730,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "governance_events_army_id_armies_id_fk": {
@@ -1272,7 +1743,20 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "governance_events_fleet_id_fleets_id_fk": {
+          "name": "governance_events_fleet_id_fleets_id_fk",
+          "tableFrom": "governance_events",
+          "tableTo": "fleets",
+          "columnsFrom": [
+            "fleet_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "governance_events_gos_id_guilds_orders_societies_id_fk": {
@@ -1285,7 +1769,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -1303,8 +1787,8 @@
           "notNull": true,
           "autoincrement": false
         },
-        "realm_id": {
-          "name": "realm_id",
+        "owner_realm_id": {
+          "name": "owner_realm_id",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
@@ -1382,19 +1866,34 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "gos_owner_realm_idx": {
+          "name": "gos_owner_realm_idx",
+          "columns": [
+            "owner_realm_id"
+          ],
+          "isUnique": false
+        },
+        "gos_leader_idx": {
+          "name": "gos_leader_idx",
+          "columns": [
+            "leader_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
-        "guilds_orders_societies_realm_id_realms_id_fk": {
-          "name": "guilds_orders_societies_realm_id_realms_id_fk",
+        "guilds_orders_societies_owner_realm_id_realms_id_fk": {
+          "name": "guilds_orders_societies_owner_realm_id_realms_id_fk",
           "tableFrom": "guilds_orders_societies",
           "tableTo": "realms",
           "columnsFrom": [
-            "realm_id"
+            "owner_realm_id"
           ],
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "guilds_orders_societies_leader_id_nobles_id_fk": {
@@ -1407,7 +1906,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "guilds_orders_societies_first_building_id_buildings_id_fk": {
@@ -1420,7 +1919,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -1493,7 +1992,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "industries_resource_site_idx": {
+          "name": "industries_resource_site_idx",
+          "columns": [
+            "resource_site_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "industries_resource_site_id_resource_sites_id_fk": {
           "name": "industries_resource_site_id_resource_sites_id_fk",
@@ -1505,7 +2012,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "industries_owner_gos_id_guilds_orders_societies_id_fk": {
@@ -1518,7 +2025,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -1565,7 +2072,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "map_hex_features_hex_idx": {
+          "name": "map_hex_features_hex_idx",
+          "columns": [
+            "hex_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "map_hex_features_hex_id_map_hexes_id_fk": {
           "name": "map_hex_features_hex_id_map_hexes_id_fk",
@@ -1577,7 +2092,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -1654,6 +2169,13 @@
             "r"
           ],
           "isUnique": true
+        },
+        "map_hexes_territory_idx": {
+          "name": "map_hexes_territory_idx",
+          "columns": [
+            "territory_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -1667,7 +2189,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "map_hexes_territory_id_territories_id_fk": {
@@ -1680,7 +2202,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -1737,11 +2259,26 @@
           "name": "created_at",
           "type": "integer",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "map_landmarks_game_idx": {
+          "name": "map_landmarks_game_idx",
+          "columns": [
+            "game_id"
+          ],
+          "isUnique": false
+        },
+        "map_landmarks_hex_idx": {
+          "name": "map_landmarks_hex_idx",
+          "columns": [
+            "hex_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "map_landmarks_game_id_games_id_fk": {
           "name": "map_landmarks_game_id_games_id_fk",
@@ -1753,7 +2290,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "map_landmarks_hex_id_map_hexes_id_fk": {
@@ -1766,7 +2303,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -1799,7 +2336,15 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "noble_families_realm_idx": {
+          "name": "noble_families_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "noble_families_realm_id_realms_id_fk": {
           "name": "noble_families_realm_id_realms_id_fk",
@@ -1811,7 +2356,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -1960,7 +2505,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "noble_grievances_realm_id_realms_id_fk": {
@@ -1973,7 +2518,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "noble_grievances_noble_id_nobles_id_fk": {
@@ -1986,7 +2531,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "noble_grievances_source_settlement_id_settlements_id_fk": {
@@ -1999,7 +2544,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -2066,6 +2611,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "fleet_id": {
+          "name": "fleet_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "gos_id": {
           "name": "gos_id",
           "type": "text",
@@ -2117,7 +2669,29 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "noble_titles_game_idx": {
+          "name": "noble_titles_game_idx",
+          "columns": [
+            "game_id"
+          ],
+          "isUnique": false
+        },
+        "noble_titles_realm_idx": {
+          "name": "noble_titles_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
+        },
+        "noble_titles_noble_idx": {
+          "name": "noble_titles_noble_idx",
+          "columns": [
+            "noble_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "noble_titles_game_id_games_id_fk": {
           "name": "noble_titles_game_id_games_id_fk",
@@ -2129,7 +2703,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "noble_titles_realm_id_realms_id_fk": {
@@ -2142,7 +2716,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "noble_titles_noble_id_nobles_id_fk": {
@@ -2155,7 +2729,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "noble_titles_settlement_id_settlements_id_fk": {
@@ -2168,7 +2742,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "noble_titles_army_id_armies_id_fk": {
@@ -2181,7 +2755,20 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "noble_titles_fleet_id_fleets_id_fk": {
+          "name": "noble_titles_fleet_id_fleets_id_fk",
+          "tableFrom": "noble_titles",
+          "tableTo": "fleets",
+          "columnsFrom": [
+            "fleet_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "noble_titles_gos_id_guilds_orders_societies_id_fk": {
@@ -2194,7 +2781,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -2427,7 +3014,22 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "nobles_realm_idx": {
+          "name": "nobles_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
+        },
+        "nobles_family_idx": {
+          "name": "nobles_family_idx",
+          "columns": [
+            "family_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "nobles_family_id_noble_families_id_fk": {
           "name": "nobles_family_id_noble_families_id_fk",
@@ -2439,7 +3041,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "nobles_realm_id_realms_id_fk": {
@@ -2452,7 +3054,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "nobles_origin_realm_id_realms_id_fk": {
@@ -2465,7 +3067,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "nobles_displaced_from_realm_id_realms_id_fk": {
@@ -2478,7 +3080,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "nobles_captor_realm_id_realms_id_fk": {
@@ -2491,7 +3093,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "nobles_location_territory_id_territories_id_fk": {
@@ -2504,7 +3106,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "nobles_location_hex_id_map_hexes_id_fk": {
@@ -2517,7 +3119,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -2593,6 +3195,20 @@
             "claim_code"
           ],
           "isUnique": true
+        },
+        "player_slots_game_idx": {
+          "name": "player_slots_game_idx",
+          "columns": [
+            "game_id"
+          ],
+          "isUnique": false
+        },
+        "player_slots_realm_idx": {
+          "name": "player_slots_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -2606,7 +3222,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "player_slots_territory_id_territories_id_fk": {
@@ -2619,7 +3235,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "player_slots_realm_id_realms_id_fk": {
@@ -2632,7 +3248,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -2817,15 +3433,39 @@
           "autoincrement": false,
           "default": "'[]'"
         },
-        "capital_settlement_id": {
-          "name": "capital_settlement_id",
+        "color": {
+          "name": "color",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "realms_game_idx": {
+          "name": "realms_game_idx",
+          "columns": [
+            "game_id"
+          ],
+          "isUnique": false
+        },
+        "realms_ruler_noble_unique": {
+          "name": "realms_ruler_noble_unique",
+          "columns": [
+            "ruler_noble_id"
+          ],
+          "isUnique": true,
+          "where": "\"realms\".\"ruler_noble_id\" IS NOT NULL"
+        },
+        "realms_heir_noble_unique": {
+          "name": "realms_heir_noble_unique",
+          "columns": [
+            "heir_noble_id"
+          ],
+          "isUnique": true,
+          "where": "\"realms\".\"heir_noble_id\" IS NOT NULL"
+        }
+      },
       "foreignKeys": {
         "realms_game_id_games_id_fk": {
           "name": "realms_game_id_games_id_fk",
@@ -2837,7 +3477,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "realms_ruler_noble_id_nobles_id_fk": {
@@ -2850,7 +3490,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "realms_heir_noble_id_nobles_id_fk": {
@@ -2863,7 +3503,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "realms_acting_ruler_noble_id_nobles_id_fk": {
@@ -2876,7 +3516,20 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "realms_immortals_troop_id_troops_id_fk": {
+          "name": "realms_immortals_troop_id_troops_id_fk",
+          "tableFrom": "realms",
+          "tableTo": "troops",
+          "columnsFrom": [
+            "immortals_troop_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -2938,7 +3591,22 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "resource_sites_territory_idx": {
+          "name": "resource_sites_territory_idx",
+          "columns": [
+            "territory_id"
+          ],
+          "isUnique": false
+        },
+        "resource_sites_settlement_idx": {
+          "name": "resource_sites_settlement_idx",
+          "columns": [
+            "settlement_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "resource_sites_territory_id_territories_id_fk": {
           "name": "resource_sites_territory_id_territories_id_fk",
@@ -2950,7 +3618,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "resource_sites_settlement_id_settlements_id_fk": {
@@ -2963,7 +3631,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "resource_sites_owner_gos_id_guilds_orders_societies_id_fk": {
@@ -2976,7 +3644,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -3022,6 +3690,14 @@
           "notNull": true,
           "autoincrement": false
         },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'settlement'"
+        },
         "size": {
           "name": "size",
           "type": "text",
@@ -3045,7 +3721,44 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "settlements_territory_idx": {
+          "name": "settlements_territory_idx",
+          "columns": [
+            "territory_id"
+          ],
+          "isUnique": false
+        },
+        "settlements_realm_idx": {
+          "name": "settlements_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
+        },
+        "settlements_hex_idx": {
+          "name": "settlements_hex_idx",
+          "columns": [
+            "hex_id"
+          ],
+          "isUnique": false
+        },
+        "settlements_governing_noble_idx": {
+          "name": "settlements_governing_noble_idx",
+          "columns": [
+            "governing_noble_id"
+          ],
+          "isUnique": false
+        },
+        "settlements_one_capital_per_realm": {
+          "name": "settlements_one_capital_per_realm",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": true,
+          "where": "\"settlements\".\"is_capital\" = 1"
+        }
+      },
       "foreignKeys": {
         "settlements_territory_id_territories_id_fk": {
           "name": "settlements_territory_id_territories_id_fk",
@@ -3057,7 +3770,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "settlements_hex_id_map_hexes_id_fk": {
@@ -3070,7 +3783,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "settlements_realm_id_realms_id_fk": {
@@ -3083,7 +3796,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "settlements_governing_noble_id_nobles_id_fk": {
@@ -3096,7 +3809,198 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "ships": {
+      "name": "ships",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "realm_id": {
+          "name": "realm_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "gos_id": {
+          "name": "gos_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "class": {
+          "name": "class",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "quality": {
+          "name": "quality",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "condition": {
+          "name": "condition",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'Ready'"
+        },
+        "fleet_id": {
+          "name": "fleet_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "garrison_settlement_id": {
+          "name": "garrison_settlement_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "construction_settlement_id": {
+          "name": "construction_settlement_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "construction_year": {
+          "name": "construction_year",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "construction_season": {
+          "name": "construction_season",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "construction_turns_remaining": {
+          "name": "construction_turns_remaining",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        }
+      },
+      "indexes": {
+        "ships_realm_idx": {
+          "name": "ships_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
+        },
+        "ships_fleet_idx": {
+          "name": "ships_fleet_idx",
+          "columns": [
+            "fleet_id"
+          ],
+          "isUnique": false
+        },
+        "ships_garrison_settlement_idx": {
+          "name": "ships_garrison_settlement_idx",
+          "columns": [
+            "garrison_settlement_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "ships_realm_id_realms_id_fk": {
+          "name": "ships_realm_id_realms_id_fk",
+          "tableFrom": "ships",
+          "tableTo": "realms",
+          "columnsFrom": [
+            "realm_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "ships_gos_id_guilds_orders_societies_id_fk": {
+          "name": "ships_gos_id_guilds_orders_societies_id_fk",
+          "tableFrom": "ships",
+          "tableTo": "guilds_orders_societies",
+          "columnsFrom": [
+            "gos_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "ships_fleet_id_fleets_id_fk": {
+          "name": "ships_fleet_id_fleets_id_fk",
+          "tableFrom": "ships",
+          "tableTo": "fleets",
+          "columnsFrom": [
+            "fleet_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "ships_garrison_settlement_id_settlements_id_fk": {
+          "name": "ships_garrison_settlement_id_settlements_id_fk",
+          "tableFrom": "ships",
+          "tableTo": "settlements",
+          "columnsFrom": [
+            "garrison_settlement_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "ships_construction_settlement_id_settlements_id_fk": {
+          "name": "ships_construction_settlement_id_settlements_id_fk",
+          "tableFrom": "ships",
+          "tableTo": "settlements",
+          "columnsFrom": [
+            "construction_settlement_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -3151,7 +4055,29 @@
           "default": 0
         }
       },
-      "indexes": {},
+      "indexes": {
+        "siege_units_realm_idx": {
+          "name": "siege_units_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
+        },
+        "siege_units_army_idx": {
+          "name": "siege_units_army_idx",
+          "columns": [
+            "army_id"
+          ],
+          "isUnique": false
+        },
+        "siege_units_garrison_settlement_idx": {
+          "name": "siege_units_garrison_settlement_idx",
+          "columns": [
+            "garrison_settlement_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "siege_units_realm_id_realms_id_fk": {
           "name": "siege_units_realm_id_realms_id_fk",
@@ -3163,7 +4089,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "siege_units_army_id_armies_id_fk": {
@@ -3176,7 +4102,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "siege_units_garrison_settlement_id_settlements_id_fk": {
@@ -3189,7 +4115,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -3268,7 +4194,22 @@
           "default": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "territories_game_idx": {
+          "name": "territories_game_idx",
+          "columns": [
+            "game_id"
+          ],
+          "isUnique": false
+        },
+        "territories_realm_idx": {
+          "name": "territories_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "territories_game_id_games_id_fk": {
           "name": "territories_game_id_games_id_fk",
@@ -3280,7 +4221,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "territories_realm_id_realms_id_fk": {
@@ -3293,7 +4234,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -3395,7 +4336,15 @@
           "default": "'[]'"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "trade_routes_game_idx": {
+          "name": "trade_routes_game_idx",
+          "columns": [
+            "game_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "trade_routes_game_id_games_id_fk": {
           "name": "trade_routes_game_id_games_id_fk",
@@ -3407,7 +4356,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "trade_routes_realm1_id_realms_id_fk": {
@@ -3420,7 +4369,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "trade_routes_realm2_id_realms_id_fk": {
@@ -3433,7 +4382,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "trade_routes_settlement1_id_settlements_id_fk": {
@@ -3446,7 +4395,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "trade_routes_settlement2_id_settlements_id_fk": {
@@ -3459,7 +4408,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -3564,7 +4513,29 @@
           "default": 0
         }
       },
-      "indexes": {},
+      "indexes": {
+        "troops_realm_idx": {
+          "name": "troops_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
+        },
+        "troops_army_idx": {
+          "name": "troops_army_idx",
+          "columns": [
+            "army_id"
+          ],
+          "isUnique": false
+        },
+        "troops_garrison_settlement_idx": {
+          "name": "troops_garrison_settlement_idx",
+          "columns": [
+            "garrison_settlement_id"
+          ],
+          "isUnique": false
+        }
+      },
       "foreignKeys": {
         "troops_realm_id_realms_id_fk": {
           "name": "troops_realm_id_realms_id_fk",
@@ -3576,7 +4547,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "troops_gos_id_guilds_orders_societies_id_fk": {
@@ -3589,7 +4560,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "troops_army_id_armies_id_fk": {
@@ -3602,7 +4573,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "troops_garrison_settlement_id_settlements_id_fk": {
@@ -3615,7 +4586,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "troops_recruitment_settlement_id_settlements_id_fk": {
@@ -3628,7 +4599,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -3770,6 +4741,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "ship_type": {
+          "name": "ship_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "fleet_id": {
+          "name": "fleet_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "settlement_id": {
           "name": "settlement_id",
           "type": "text",
@@ -3869,6 +4854,14 @@
           "notNull": false,
           "autoincrement": false
         },
+        "resolution_rolls": {
+          "name": "resolution_rolls",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
+        },
         "submitted_at": {
           "name": "submitted_at",
           "type": "integer",
@@ -3892,6 +4885,13 @@
         },
         "executed_by": {
           "name": "executed_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "spawned_event_id": {
+          "name": "spawned_event_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -3963,7 +4963,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "turn_actions_game_id_games_id_fk": {
@@ -3976,7 +4976,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "turn_actions_realm_id_realms_id_fk": {
@@ -3989,7 +4989,111 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "turn_actions_target_realm_id_realms_id_fk": {
+          "name": "turn_actions_target_realm_id_realms_id_fk",
+          "tableFrom": "turn_actions",
+          "tableTo": "realms",
+          "columnsFrom": [
+            "target_realm_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "turn_actions_assigned_noble_id_nobles_id_fk": {
+          "name": "turn_actions_assigned_noble_id_nobles_id_fk",
+          "tableFrom": "turn_actions",
+          "tableTo": "nobles",
+          "columnsFrom": [
+            "assigned_noble_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "turn_actions_fleet_id_fleets_id_fk": {
+          "name": "turn_actions_fleet_id_fleets_id_fk",
+          "tableFrom": "turn_actions",
+          "tableTo": "fleets",
+          "columnsFrom": [
+            "fleet_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "turn_actions_settlement_id_settlements_id_fk": {
+          "name": "turn_actions_settlement_id_settlements_id_fk",
+          "tableFrom": "turn_actions",
+          "tableTo": "settlements",
+          "columnsFrom": [
+            "settlement_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "turn_actions_territory_id_territories_id_fk": {
+          "name": "turn_actions_territory_id_territories_id_fk",
+          "tableFrom": "turn_actions",
+          "tableTo": "territories",
+          "columnsFrom": [
+            "territory_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "turn_actions_owner_gos_id_guilds_orders_societies_id_fk": {
+          "name": "turn_actions_owner_gos_id_guilds_orders_societies_id_fk",
+          "tableFrom": "turn_actions",
+          "tableTo": "guilds_orders_societies",
+          "columnsFrom": [
+            "owner_gos_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "turn_actions_allotted_gos_id_guilds_orders_societies_id_fk": {
+          "name": "turn_actions_allotted_gos_id_guilds_orders_societies_id_fk",
+          "tableFrom": "turn_actions",
+          "tableTo": "guilds_orders_societies",
+          "columnsFrom": [
+            "allotted_gos_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "turn_actions_spawned_event_id_turn_events_id_fk": {
+          "name": "turn_actions_spawned_event_id_turn_events_id_fk",
+          "tableFrom": "turn_actions",
+          "tableTo": "turn_events",
+          "columnsFrom": [
+            "spawned_event_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -4142,7 +5246,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "turn_events_realm_id_realms_id_fk": {
@@ -4155,7 +5259,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -4227,6 +5331,13 @@
             "season"
           ],
           "isUnique": true
+        },
+        "turn_reports_realm_idx": {
+          "name": "turn_reports_realm_idx",
+          "columns": [
+            "realm_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {
@@ -4240,7 +5351,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "turn_reports_realm_id_realms_id_fk": {
@@ -4253,7 +5364,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -4311,7 +5422,7 @@
           "name": "created_at",
           "type": "integer",
           "primaryKey": false,
-          "notNull": false,
+          "notNull": true,
           "autoincrement": false
         }
       },
@@ -4331,7 +5442,8 @@
             "game_id",
             "idempotency_key"
           ],
-          "isUnique": true
+          "isUnique": true,
+          "where": "\"turn_resolutions\".\"idempotency_key\" IS NOT NULL"
         }
       },
       "foreignKeys": {
@@ -4345,7 +5457,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -4354,7 +5466,36 @@
       "checkConstraints": {}
     }
   },
-  "views": {},
+  "views": {
+    "gos_realm_memberships": {
+      "columns": {
+        "gos_id": {
+          "name": "gos_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "realm_id": {
+          "name": "realm_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "is_owner": {
+          "name": "is_owner",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "name": "gos_realm_memberships",
+      "isExisting": false,
+      "definition": "\n  select \"guilds_orders_societies\".\"id\" as gos_id, \"guilds_orders_societies\".\"owner_realm_id\" as realm_id, 1 as is_owner\n  from \"guilds_orders_societies\"\n  union all\n  select \"gos_realm_affiliations\".\"gos_id\", \"gos_realm_affiliations\".\"realm_id\", 0\n  from \"gos_realm_affiliations\"\n"
+    }
+  },
   "enums": {},
   "_meta": {
     "schemas": {},

@@ -9,25 +9,37 @@ export interface RuleChapter {
 }
 
 const RULES_DIR = path.join(process.cwd(), 'rules');
+const VALID_SLUG_RE = /^[a-zA-Z0-9_-]+$/;
 
-export function getRuleChapters(): RuleChapter[] {
+let cachedChapters: RuleChapter[] | null = null;
+const cachedContent = new Map<string, string>();
+
+function ensureLoaded(): RuleChapter[] {
+  if (cachedChapters) return cachedChapters;
+
   const files = fs.readdirSync(RULES_DIR)
     .filter(f => f.endsWith('.md'))
     .sort();
 
-  return files.map(filename => {
+  cachedChapters = files.map(filename => {
     const slug = filename.replace('.md', '');
     const number = slug.split('-')[0];
-    // Read first line to get the title
     const content = fs.readFileSync(path.join(RULES_DIR, filename), 'utf-8');
+    cachedContent.set(slug, content);
     const firstLine = content.split('\n')[0];
     const title = firstLine.replace(/^#+\s*/, '') || slug;
     return { slug, number, title, filename };
   });
+
+  return cachedChapters;
+}
+
+export function getRuleChapters(): RuleChapter[] {
+  return ensureLoaded();
 }
 
 export function getRuleContent(slug: string): string | null {
-  const filePath = path.join(RULES_DIR, `${slug}.md`);
-  if (!fs.existsSync(filePath)) return null;
-  return fs.readFileSync(filePath, 'utf-8');
+  if (!VALID_SLUG_RE.test(slug)) return null;
+  ensureLoaded();
+  return cachedContent.get(slug) ?? null;
 }

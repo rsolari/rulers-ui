@@ -20,8 +20,9 @@ import type { GameMapData } from '@/components/map/types';
 import { buildGameTerritoryMapData } from '@/lib/maps/territory-map';
 import { TRADITION_DEFS } from '@/lib/game-logic/constants';
 import { readErrorMessage } from '@/lib/http';
-import { TECHNICAL_KNOWLEDGE_OPTIONS, parseTechnicalKnowledge } from '@/lib/technical-knowledge';
-import type { GovernmentType, GOSType, TechnicalKnowledgeKey, Tradition } from '@/types/game';
+import { TECHNICAL_KNOWLEDGE_OPTIONS } from '@/lib/technical-knowledge';
+import type { GameInitState, GovernmentType, GOSType, TechnicalKnowledgeKey, Tradition } from '@/types/game';
+import { GAME_STATUS_LABELS } from '../game-status-labels';
 
 const GOVERNMENT_OPTIONS = [
   { value: 'Monarch', label: 'Monarch' },
@@ -44,8 +45,7 @@ interface Game {
   currentYear: number;
   currentSeason: string;
   turnPhase: string;
-  gamePhase: string;
-  initState: string;
+  initState: GameInitState;
   gmSetupState: string;
   gmCode?: string;
   playerCode?: string;
@@ -67,7 +67,7 @@ interface Realm {
   governmentType: string;
   treasury: number;
   isNPC: boolean;
-  traditions: string;
+  traditions: Tradition[];
   capitalSettlementId?: string | null;
   technicalKnowledge: TechnicalKnowledgeKey[];
   projectedTurmoil?: number | null;
@@ -77,9 +77,6 @@ interface Realm {
   winterUnrestPending?: boolean;
 }
 
-interface RealmResponse extends Omit<Realm, 'technicalKnowledge'> {
-  technicalKnowledge: string;
-}
 
 interface Territory {
   id: string;
@@ -257,10 +254,7 @@ export default function GMDashboard() {
       }
 
       setGame(await gameResponse.json());
-      const realmList: Realm[] = (await realmsResponse.json() as RealmResponse[]).map((realm) => ({
-        ...realm,
-        technicalKnowledge: parseTechnicalKnowledge(realm.technicalKnowledge),
-      }));
+      const realmList: Realm[] = await realmsResponse.json();
       setRealms(realmList);
       setTerritories(await territoriesResponse.json());
       setPlayerSlots(await slotsResponse.json());
@@ -352,7 +346,7 @@ export default function GMDashboard() {
       setRealmForm({
         name: realm.name,
         governmentType: realm.governmentType as GovernmentType,
-        traditions: JSON.parse(realm.traditions || '[]'),
+        traditions: realm.traditions,
         technicalKnowledge: realm.technicalKnowledge,
         treasury: realm.treasury,
       });
@@ -691,13 +685,10 @@ export default function GMDashboard() {
           <p className="text-ink-300">GM Dashboard</p>
         </div>
         <div className="flex items-center gap-3">
-          {game.initState !== 'active' && game.initState !== 'completed' && (
-            <Badge>Init: {game.initState}</Badge>
-          )}
-          {game.initState !== 'active' && game.initState !== 'completed' && (
+          {!isActive && (
             <Badge variant={game.gmSetupState === 'ready' ? 'green' : 'gold'}>GM Setup: {game.gmSetupState}</Badge>
           )}
-          <Badge variant="gold">Phase: {game.gamePhase}</Badge>
+          <Badge variant="gold">Status: {GAME_STATUS_LABELS[game.initState]}</Badge>
           <Badge>Year {game.currentYear}, {game.currentSeason}</Badge>
           <Badge>Turn: {game.turnPhase}</Badge>
         </div>

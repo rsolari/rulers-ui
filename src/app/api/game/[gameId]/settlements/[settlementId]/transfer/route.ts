@@ -1,11 +1,17 @@
 import { NextResponse } from 'next/server';
-import { db } from '@/db';
+import { z } from 'zod';
+import { writeTransaction } from '@/db';
 import { games, realms, settlements, territories, troops, siegeUnits } from '@/db/schema';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { requireGM } from '@/lib/auth';
-import { apiErrorResponse } from '@/lib/api-errors';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import type { TurmoilSource, Season } from '@/types/game';
+
+const transferSettlementSchema = z.object({
+  targetRealmId: z.string().min(1, 'targetRealmId is required'),
+  transferTerritory: z.boolean().optional().default(false),
+});
 
 export async function POST(
   request: Request,
@@ -15,118 +21,159 @@ export async function POST(
     const { gameId, settlementId } = await params;
     await requireGM(gameId);
 
-    const body = await request.json();
-    const { targetRealmId, transferTerritory = false } = body as {
-      targetRealmId: string;
-      transferTerritory?: boolean;
-    };
+    const { targetRealmId, transferTerritory } = await parseJsonBody(
+      request,
+      transferSettlementSchema,
+    );
 
-    if (!targetRealmId) {
-      return NextResponse.json({ error: 'targetRealmId is required' }, { status: 400 });
-    }
+    const result = writeTransaction((tx) => {
+      const settlement = tx.select().from(settlements).where(eq(settlements.id, settlementId)).get();
+      if (!settlement) {
+        return { error: 'Settlement not found', status: 404 as const };
+      }
 
-    // Load settlement, target realm, and game
-    const settlement = await db.select().from(settlements).where(eq(settlements.id, settlementId)).get();
-    if (!settlement) {
-      return NextResponse.json({ error: 'Settlement not found' }, { status: 404 });
-    }
+      const territory = tx.select().from(territories)
+        .where(and(
+          eq(territories.id, settlement.territoryId),
+          eq(territories.gameId, gameId),
+        ))
+        .get();
+      if (!territory) {
+        return { error: 'Settlement not found', status: 404 as const };
+      }
 
-    const targetRealm = await db.select().from(realms).where(eq(realms.id, targetRealmId)).get();
-    if (!targetRealm) {
-      return NextResponse.json({ error: 'Target realm not found' }, { status: 404 });
-    }
+      const targetRealm = tx.select().from(realms)
+        .where(and(
+          eq(realms.id, targetRealmId),
+          eq(realms.gameId, gameId),
+        ))
+        .get();
+      if (!targetRealm) {
+        return { error: 'Target realm not found', status: 404 as const };
+      }
 
-    const game = await db.select().from(games).where(eq(games.id, gameId)).get();
-    if (!game) {
-      return NextResponse.json({ error: 'Game not found' }, { status: 404 });
-    }
+      const game = tx.select().from(games).where(eq(games.id, gameId)).get();
+      if (!game) {
+        return { error: 'Game not found', status: 404 as const };
+      }
 
-    const previousRealmId = settlement.realmId;
-    if (previousRealmId === targetRealmId) {
-      return NextResponse.json({ error: 'Settlement already belongs to this realm' }, { status: 400 });
-    }
+      const previousRealmId = settlement.realmId;
+      if (previousRealmId === targetRealmId) {
+        return { error: 'Settlement already belongs to this realm', status: 400 as const };
+      }
 
-    const currentSeason = game.currentSeason as Season;
-    const currentYear = game.currentYear;
+      const currentSeason = game.currentSeason as Season;
+      const currentYear = game.currentYear;
 
-    // Transfer the settlement
-    await db.update(settlements)
-      .set({ realmId: targetRealmId, governingNobleId: null })
-      .where(eq(settlements.id, settlementId));
+      // Transfer the settlement
+      tx.update(settlements)
+        .set({ realmId: targetRealmId, isCapital: false, governingNobleId: null })
+        .where(eq(settlements.id, settlementId))
+        .run();
 
-    // Transfer garrison troops and siege units to new realm
-    await db.update(troops)
-      .set({ realmId: targetRealmId })
-      .where(eq(troops.garrisonSettlementId, settlementId));
-    await db.update(siegeUnits)
-      .set({ realmId: targetRealmId })
-      .where(eq(siegeUnits.garrisonSettlementId, settlementId));
-
-    // Optionally transfer the parent territory
-    if (transferTerritory) {
-      await db.update(territories)
+      // Transfer garrison troops and siege units to new realm
+      tx.update(troops)
         .set({ realmId: targetRealmId })
-        .where(eq(territories.id, settlement.territoryId));
-    }
+        .where(eq(troops.garrisonSettlementId, settlementId))
+        .run();
+      tx.update(siegeUnits)
+        .set({ realmId: targetRealmId })
+        .where(eq(siegeUnits.garrisonSettlementId, settlementId))
+        .run();
 
-    // Add turmoil sources to both realms
-    const turmoilAmount = 1;
+      // Optionally transfer the parent territory
+      if (transferTerritory) {
+        tx.update(territories)
+          .set({ realmId: targetRealmId })
+          .where(and(
+            eq(territories.id, settlement.territoryId),
+            eq(territories.gameId, gameId),
+          ))
+          .run();
+      }
 
-    if (previousRealmId) {
-      const losingRealm = await db.select().from(realms).where(eq(realms.id, previousRealmId)).get();
-      if (losingRealm) {
-        const existingSources: TurmoilSource[] = JSON.parse(losingRealm.turmoilSources || '[]');
+      // Add turmoil sources to both realms
+      const turmoilAmount = 1;
+
+      if (previousRealmId) {
+        const losingRealm = tx.select().from(realms)
+          .where(and(
+            eq(realms.id, previousRealmId),
+            eq(realms.gameId, gameId),
+          ))
+          .get();
+        if (losingRealm) {
+          const newSource: TurmoilSource = {
+            id: uuid(),
+            kind: 'gm_event',
+            description: `Lost ${settlement.name} to ${targetRealm.name}`,
+            amount: turmoilAmount,
+            durationType: 'seasonal',
+            seasonsRemaining: 4,
+            originYear: currentYear,
+            originSeason: currentSeason,
+            linkedEntityType: 'settlement',
+            linkedEntityId: settlementId,
+            autoGenerated: true,
+          };
+          tx.update(realms)
+            .set({ turmoilSources: [...losingRealm.turmoilSources, newSource] })
+            .where(and(
+              eq(realms.id, previousRealmId),
+              eq(realms.gameId, gameId),
+            ))
+            .run();
+        }
+      }
+
+      // Gaining realm gets a smaller turmoil bump (occupied populace unrest)
+      const gainingRealm = tx.select().from(realms)
+        .where(and(
+          eq(realms.id, targetRealmId),
+          eq(realms.gameId, gameId),
+        ))
+        .get();
+      if (gainingRealm) {
         const newSource: TurmoilSource = {
           id: uuid(),
           kind: 'gm_event',
-          description: `Lost ${settlement.name} to ${targetRealm.name}`,
+          description: `Captured ${settlement.name} — occupied populace unrest`,
           amount: turmoilAmount,
           durationType: 'seasonal',
-          seasonsRemaining: 4,
+          seasonsRemaining: 2,
           originYear: currentYear,
           originSeason: currentSeason,
           linkedEntityType: 'settlement',
           linkedEntityId: settlementId,
           autoGenerated: true,
         };
-        await db.update(realms)
-          .set({ turmoilSources: JSON.stringify([...existingSources, newSource]) })
-          .where(eq(realms.id, previousRealmId));
+        tx.update(realms)
+          .set({ turmoilSources: [...gainingRealm.turmoilSources, newSource] })
+          .where(and(
+            eq(realms.id, targetRealmId),
+            eq(realms.gameId, gameId),
+          ))
+          .run();
       }
-    }
 
-    // Gaining realm gets a smaller turmoil bump (occupied populace unrest)
-    const gainingRealm = await db.select().from(realms).where(eq(realms.id, targetRealmId)).get();
-    if (gainingRealm) {
-      const existingSources: TurmoilSource[] = JSON.parse(gainingRealm.turmoilSources || '[]');
-      const newSource: TurmoilSource = {
-        id: uuid(),
-        kind: 'gm_event',
-        description: `Captured ${settlement.name} — occupied populace unrest`,
-        amount: turmoilAmount,
-        durationType: 'seasonal',
-        seasonsRemaining: 2,
-        originYear: currentYear,
-        originSeason: currentSeason,
-        linkedEntityType: 'settlement',
-        linkedEntityId: settlementId,
-        autoGenerated: true,
+      return {
+        status: 200 as const,
+        payload: {
+          transferred: true,
+          settlementId,
+          previousRealmId,
+          newRealmId: targetRealmId,
+          territoryTransferred: transferTerritory,
+        },
       };
-      await db.update(realms)
-        .set({ turmoilSources: JSON.stringify([...existingSources, newSource]) })
-        .where(eq(realms.id, targetRealmId));
+    });
+
+    if ('error' in result) {
+      return NextResponse.json({ error: result.error }, { status: result.status });
     }
 
-    return NextResponse.json({
-      transferred: true,
-      settlementId,
-      previousRealmId,
-      newRealmId: targetRealmId,
-      territoryTransferred: transferTerritory,
-    });
+    return NextResponse.json(result.payload);
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

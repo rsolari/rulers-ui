@@ -1,10 +1,8 @@
-import { eq } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { db } from '@/db';
 import {
   buildings,
   industries,
-  realms,
   resourceSites,
   settlements,
   territories,
@@ -17,7 +15,7 @@ import { getStartingSettlementFortifications } from '@/lib/game-logic/starting-f
 import { projectEconomyForRealm, type EconomyRealmInput } from './economy';
 import type { ResourceType, Season, SettlementSize, TaxType, Tradition } from '@/types/game';
 
-type RealmBootstrapDatabase = Pick<typeof db, 'insert' | 'update'>;
+type RealmBootstrapDatabase = Pick<typeof db, 'insert'>;
 
 type StartingTreasuryTerritoryRow = Pick<
   typeof territories.$inferSelect,
@@ -290,11 +288,6 @@ export function initializeRealmCapital(
       recruitmentTurnsRemaining: 0,
     }).run();
   }
-
-  database.update(realms)
-    .set({ capitalSettlementId })
-    .where(eq(realms.id, realmId))
-    .run();
 
   return { capitalSettlementId };
 }

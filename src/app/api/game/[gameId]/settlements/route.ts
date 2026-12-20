@@ -1,15 +1,28 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
-import { db } from '@/db';
+import { z } from 'zod';
+import { db, writeTransaction } from '@/db';
 import { buildings, games, nobles, settlements, territories, troops, siegeUnits } from '@/db/schema';
 import { and, eq, inArray } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
-import { getGmCode, requireGM, requireInitState, requireRealmOwner } from '@/lib/auth';
+import {
+  AuthError,
+  getGmCode,
+  requireGM,
+  requireGameParticipant,
+  requireInitState,
+  requireRealmOwner,
+} from '@/lib/auth';
+import { sanitizeNobleForRole } from '@/lib/dto';
 import { getAvailableSettlementHexId, getLandHexById } from '@/lib/game-logic/maps';
 import { recomputeGameInitState } from '@/lib/game-init-state';
 import { assertNobleCanHoldExclusiveOffice } from '@/lib/game-logic/nobles';
 import { BUILDING_DEFS } from '@/lib/game-logic/constants';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import type { SettlementKind, SettlementSize } from '@/types/game';
+
+const deleteSettlementSchema = z.object({
+  settlementId: z.string().min(1, 'settlementId required'),
+});
 
 type GoverningNobleSummary = {
   id: string;
@@ -53,9 +66,10 @@ function normalizeOptionalString(value: unknown) {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
-async function getGoverningNobleMap(settlementList: Array<{
-  governingNobleId: string | null;
-}>) {
+async function getGoverningNobleMap(
+  settlementList: Array<{ governingNobleId: string | null }>,
+  isGm: boolean,
+) {
   const governingNobleIds = [...new Set(
     settlementList
       .map((settlement) => settlement.governingNobleId)
@@ -74,23 +88,28 @@ async function getGoverningNobleMap(settlementList: Array<{
     .from(nobles)
     .where(inArray(nobles.id, governingNobleIds));
 
-  return new Map(governingNobles.map((noble) => [noble.id, noble]));
+  return new Map(governingNobles.map((noble) => [noble.id, sanitizeNobleForRole(noble, isGm)]));
 }
 
 function attachBuildingsToSettlements(
   settlementList: Array<typeof settlements.$inferSelect>,
   buildingList: Array<typeof buildings.$inferSelect>,
   governingNobleById: Map<string, GoverningNobleSummary>,
+  includeBuildings = true,
 ) {
   return settlementList.map((settlement) => ({
     ...settlement,
     governingNoble: settlement.governingNobleId
       ? governingNobleById.get(settlement.governingNobleId) ?? null
       : null,
-    buildings: buildingList.filter((building) => building.settlementId === settlement.id),
-    territoryBuildings: buildingList.filter((building) => (
-      !building.settlementId && building.territoryId === settlement.territoryId
-    )),
+    buildings: includeBuildings
+      ? buildingList.filter((building) => building.settlementId === settlement.id)
+      : [],
+    territoryBuildings: includeBuildings
+      ? buildingList.filter((building) => (
+        !building.settlementId && building.territoryId === settlement.territoryId
+      ))
+      : [],
   }));
 }
 
@@ -98,45 +117,84 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ gameId: string }> }
 ) {
-  const { gameId } = await params;
-  const url = new URL(request.url);
-  const realmId = url.searchParams.get('realmId');
-  const territoryId = url.searchParams.get('territoryId');
+  try {
+    const { gameId } = await params;
+    const { isGm, realmId: sessionRealmId } = await requireGameParticipant(gameId);
+    const url = new URL(request.url);
+    const realmId = url.searchParams.get('realmId');
+    const territoryId = url.searchParams.get('territoryId');
 
-  if (realmId) {
-    const settList = await db.select().from(settlements).where(eq(settlements.realmId, realmId));
-    const governingNobleById = await getGoverningNobleMap(settList);
-    const territoryIds = [...new Set(settList.map((settlement) => settlement.territoryId))];
+    if (realmId) {
+      if (!isGm && realmId !== sessionRealmId) {
+        throw new AuthError('Realm ownership required', 403);
+      }
+
+      const gameTerritories = await db.select({ id: territories.id })
+        .from(territories)
+        .where(eq(territories.gameId, gameId));
+      const gameTerritoryIds = gameTerritories.map((territory) => territory.id);
+      if (gameTerritoryIds.length === 0) {
+        return NextResponse.json([]);
+      }
+
+      const settList = await db.select().from(settlements).where(and(
+        eq(settlements.realmId, realmId),
+        inArray(settlements.territoryId, gameTerritoryIds),
+      ));
+      const governingNobleById = await getGoverningNobleMap(settList, isGm);
+      const territoryIds = [...new Set(settList.map((settlement) => settlement.territoryId))];
+      const buildingList = territoryIds.length > 0
+        ? await db.select().from(buildings).where(inArray(buildings.territoryId, territoryIds))
+        : [];
+
+      return NextResponse.json(attachBuildingsToSettlements(settList, buildingList, governingNobleById));
+    }
+
+    if (territoryId) {
+      const territory = await db.select().from(territories)
+        .where(and(
+          eq(territories.id, territoryId),
+          eq(territories.gameId, gameId),
+        ))
+        .get();
+
+      if (!territory) {
+        return NextResponse.json({ error: 'Territory not found' }, { status: 404 });
+      }
+
+      const settList = await db.select().from(settlements).where(eq(settlements.territoryId, territoryId));
+      const governingNobleById = await getGoverningNobleMap(settList, isGm);
+      const canViewBuildings = isGm || (sessionRealmId !== null && territory.realmId === sessionRealmId);
+      const buildingList = canViewBuildings && settList.length > 0
+        ? await db.select().from(buildings).where(eq(buildings.territoryId, territoryId))
+        : [];
+
+      return NextResponse.json(
+        attachBuildingsToSettlements(settList, buildingList, governingNobleById, canViewBuildings),
+      );
+    }
+
+    if (!isGm) {
+      throw new AuthError('GM access required', 403);
+    }
+
+    const territoryList = await db.select().from(territories).where(eq(territories.gameId, gameId));
+    const territoryIds = territoryList.map((territory) => territory.id);
+
+    if (territoryIds.length === 0) {
+      return NextResponse.json([]);
+    }
+
+    const settList = await db.select().from(settlements).where(inArray(settlements.territoryId, territoryIds));
+    const governingNobleById = await getGoverningNobleMap(settList, isGm);
     const buildingList = territoryIds.length > 0
       ? await db.select().from(buildings).where(inArray(buildings.territoryId, territoryIds))
       : [];
 
     return NextResponse.json(attachBuildingsToSettlements(settList, buildingList, governingNobleById));
+  } catch (error) {
+    return handleApiError(error);
   }
-
-  if (territoryId) {
-    const settList = await db.select().from(settlements).where(eq(settlements.territoryId, territoryId));
-    const governingNobleById = await getGoverningNobleMap(settList);
-    const buildingList = settList.length > 0
-      ? await db.select().from(buildings).where(eq(buildings.territoryId, territoryId))
-      : [];
-    return NextResponse.json(attachBuildingsToSettlements(settList, buildingList, governingNobleById));
-  }
-
-  const territoryList = await db.select().from(territories).where(eq(territories.gameId, gameId));
-  const territoryIds = territoryList.map((territory) => territory.id);
-
-  if (territoryIds.length === 0) {
-    return NextResponse.json([]);
-  }
-
-  const settList = await db.select().from(settlements).where(inArray(settlements.territoryId, territoryIds));
-  const governingNobleById = await getGoverningNobleMap(settList);
-  const buildingList = territoryIds.length > 0
-    ? await db.select().from(buildings).where(inArray(buildings.territoryId, territoryIds))
-    : [];
-
-  return NextResponse.json(attachBuildingsToSettlements(settList, buildingList, governingNobleById));
 }
 
 export async function POST(
@@ -145,7 +203,11 @@ export async function POST(
 ) {
   try {
     const { gameId } = await params;
-    const body = await request.json();
+    const body = await parseJsonBody<Record<string, unknown>>(request);
+
+    if (typeof body.territoryId !== 'string' || !body.territoryId.trim()) {
+      return NextResponse.json({ error: 'territoryId required' }, { status: 400 });
+    }
 
     const territory = await db.select().from(territories)
       .where(and(
@@ -167,28 +229,29 @@ export async function POST(
     const isGM = Boolean(gmCode && gmCode === game.gmCode);
 
     if (!isGM) {
-      if (!body.realmId) {
+      if (typeof body.realmId !== 'string' || !body.realmId.trim()) {
         return NextResponse.json({ error: 'realmId required' }, { status: 400 });
       }
+      const playerRealmId = body.realmId.trim();
 
       if (normalizeSettlementKind(body.kind) !== 'settlement') {
         return NextResponse.json({ error: 'Only the GM can place forts, castles, and watchtowers' }, { status: 403 });
       }
 
       await requireInitState(gameId, 'parallel_final_setup', 'ready_to_start');
-      await requireRealmOwner(gameId, body.realmId);
+      await requireRealmOwner(gameId, playerRealmId);
 
       if (body.size !== 'Town') {
         return NextResponse.json({ error: 'Players can only place a Town' }, { status: 403 });
       }
 
-      if (territory.realmId !== body.realmId) {
+      if (territory.realmId !== playerRealmId) {
         return NextResponse.json({ error: 'Town must be placed in your territory' }, { status: 403 });
       }
 
       const existingTown = await db.select().from(settlements)
         .where(and(
-          eq(settlements.realmId, body.realmId),
+          eq(settlements.realmId, playerRealmId),
           eq(settlements.size, 'Town'),
         ))
         .get();
@@ -198,8 +261,15 @@ export async function POST(
       }
     }
 
-    const requestedHex = body.hexId
-      ? await getLandHexById(db, body.hexId)
+    const requestedRealmId = typeof body.realmId === 'string' && body.realmId.trim()
+      ? body.realmId.trim()
+      : null;
+    const requestedHexId = typeof body.hexId === 'string' && body.hexId.trim()
+      ? body.hexId.trim()
+      : null;
+
+    const requestedHex = requestedHexId
+      ? await getLandHexById(db, requestedHexId)
       : null;
 
     if (body.hexId && !requestedHex) {
@@ -248,7 +318,7 @@ export async function POST(
     }
 
     if (governingNobleId) {
-      const governingRealmId = body.realmId ?? territory.realmId;
+      const governingRealmId = requestedRealmId ?? territory.realmId;
       if (!governingRealmId) {
         return NextResponse.json({ error: 'Settlement has no realm to assign a governor' }, { status: 400 });
       }
@@ -270,9 +340,9 @@ export async function POST(
     const id = uuid();
     await db.insert(settlements).values({
       id,
-      territoryId: body.territoryId,
+      territoryId: territory.id,
       hexId,
-      realmId: body.realmId ?? territory.realmId,
+      realmId: requestedRealmId ?? territory.realmId,
       name,
       kind,
       size: kind === 'settlement' ? size : 'Village',
@@ -283,9 +353,7 @@ export async function POST(
 
     return NextResponse.json({ id, ...body, name, kind, size: kind === 'settlement' ? size : 'Village' });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }
 
@@ -295,17 +363,30 @@ export async function PATCH(
 ) {
   try {
     const { gameId } = await params;
-    const body = await request.json();
+    const body = await parseJsonBody<Record<string, unknown>>(request);
 
-    if (!body.settlementId) {
+    if (typeof body.settlementId !== 'string' || !body.settlementId.trim()) {
       return NextResponse.json({ error: 'settlementId required' }, { status: 400 });
     }
+    const settlementId = body.settlementId.trim();
 
     const settlement = await db.select().from(settlements)
-      .where(eq(settlements.id, body.settlementId))
+      .where(eq(settlements.id, settlementId))
       .get();
 
     if (!settlement) {
+      return NextResponse.json({ error: 'Settlement not found' }, { status: 404 });
+    }
+
+    const territory = await db.select({ id: territories.id, gameId: territories.gameId })
+      .from(territories)
+      .where(and(
+        eq(territories.id, settlement.territoryId),
+        eq(territories.gameId, gameId),
+      ))
+      .get();
+
+    if (!territory) {
       return NextResponse.json({ error: 'Settlement not found' }, { status: 404 });
     }
 
@@ -337,7 +418,13 @@ export async function PATCH(
     }
 
     const updates: Record<string, unknown> = {};
-    if (body.name !== undefined) updates.name = body.name;
+    if (body.name !== undefined) {
+      const nextName = normalizeOptionalString(body.name);
+      if (!nextName) {
+        return NextResponse.json({ error: 'Settlement name is required' }, { status: 400 });
+      }
+      updates.name = nextName;
+    }
     if (body.size !== undefined) {
       const nextSize = parseSettlementSize(body.size);
       if (!nextSize) {
@@ -345,7 +432,15 @@ export async function PATCH(
       }
       updates.size = nextSize;
     }
-    if (body.realmId !== undefined) updates.realmId = body.realmId;
+    const nextRealmId = body.realmId === undefined
+      ? undefined
+      : (typeof body.realmId === 'string' && body.realmId.trim() ? body.realmId.trim() : null);
+    const changesRealm = nextRealmId !== undefined && nextRealmId !== settlement.realmId;
+    if (changesRealm) {
+      updates.realmId = nextRealmId;
+      updates.isCapital = false;
+      updates.governingNobleId = null;
+    }
     if (body.kind !== undefined) {
       const nextKind = parseSettlementKind(body.kind);
       if (!nextKind) {
@@ -380,9 +475,7 @@ export async function PATCH(
       const governingNobleId = typeof body.governingNobleId === 'string' && body.governingNobleId.trim()
         ? body.governingNobleId.trim()
         : null;
-      const governingRealmId = typeof body.realmId === 'string' && body.realmId.trim()
-        ? body.realmId.trim()
-        : settlement.realmId;
+      const governingRealmId = nextRealmId === undefined ? settlement.realmId : nextRealmId;
       const effectiveKind = (updates.kind as SettlementKind | undefined) ?? settlement.kind;
 
       if (effectiveKind === 'watchtower' && governingNobleId) {
@@ -415,13 +508,15 @@ export async function PATCH(
 
     const convertsStrongholdToSettlement = settlement.kind !== 'settlement' && updates.kind === 'settlement';
 
-    if (convertsStrongholdToSettlement) {
-      db.transaction((tx) => {
+    writeTransaction((tx) => {
+      if (Object.keys(updates).length > 0) {
         tx.update(settlements)
           .set(updates)
-          .where(eq(settlements.id, body.settlementId))
+          .where(eq(settlements.id, settlementId))
           .run();
+      }
 
+      if (convertsStrongholdToSettlement) {
         const buildingType = STRONGHOLD_BUILDING_TYPE[settlement.kind as Exclude<SettlementKind, 'settlement'>];
         const def = BUILDING_DEFS[buildingType];
         tx.insert(buildings).values({
@@ -442,29 +537,25 @@ export async function PATCH(
           allottedGosId: null,
           customDefinitionId: null,
         }).run();
-      });
-    } else {
-      await db.update(settlements)
-        .set(updates)
-        .where(eq(settlements.id, body.settlementId));
-    }
+      }
 
-    if (body.realmId !== undefined && body.realmId !== settlement.realmId) {
-      await db.update(troops)
-        .set({ realmId: body.realmId })
-        .where(eq(troops.garrisonSettlementId, body.settlementId));
-      await db.update(siegeUnits)
-        .set({ realmId: body.realmId })
-        .where(eq(siegeUnits.garrisonSettlementId, body.settlementId));
-    }
+      if (changesRealm && nextRealmId !== null) {
+        tx.update(troops)
+          .set({ realmId: nextRealmId })
+          .where(eq(troops.garrisonSettlementId, settlementId))
+          .run();
+        tx.update(siegeUnits)
+          .set({ realmId: nextRealmId })
+          .where(eq(siegeUnits.garrisonSettlementId, settlementId))
+          .run();
+      }
+    });
 
     await recomputeGameInitState(gameId);
 
     return NextResponse.json({ updated: true });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }
 
@@ -475,21 +566,44 @@ export async function DELETE(
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    const body = await request.json();
+    const { settlementId } = await parseJsonBody(request, deleteSettlementSchema);
 
-    if (!body.settlementId) {
-      return NextResponse.json({ error: 'settlementId required' }, { status: 400 });
+    const deleted = writeTransaction((tx) => {
+      const settlement = tx.select({ id: settlements.id, territoryId: settlements.territoryId })
+        .from(settlements)
+        .where(eq(settlements.id, settlementId))
+        .get();
+
+      if (!settlement) {
+        return false;
+      }
+
+      const territory = tx.select({ id: territories.id })
+        .from(territories)
+        .where(and(
+          eq(territories.id, settlement.territoryId),
+          eq(territories.gameId, gameId),
+        ))
+        .get();
+
+      if (!territory) {
+        return false;
+      }
+
+      tx.delete(buildings).where(eq(buildings.settlementId, settlementId)).run();
+      tx.delete(troops).where(eq(troops.garrisonSettlementId, settlementId)).run();
+      tx.delete(siegeUnits).where(eq(siegeUnits.garrisonSettlementId, settlementId)).run();
+      tx.delete(settlements).where(eq(settlements.id, settlementId)).run();
+
+      return true;
+    });
+
+    if (!deleted) {
+      return NextResponse.json({ error: 'Settlement not found' }, { status: 404 });
     }
-
-    await db.delete(buildings).where(eq(buildings.settlementId, body.settlementId));
-    await db.delete(troops).where(eq(troops.garrisonSettlementId, body.settlementId));
-    await db.delete(siegeUnits).where(eq(siegeUnits.garrisonSettlementId, body.settlementId));
-    await db.delete(settlements).where(eq(settlements.id, body.settlementId));
 
     return NextResponse.json({ deleted: true });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

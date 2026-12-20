@@ -1,27 +1,40 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
 import { and, eq } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
+import { z } from 'zod';
 import { db } from '@/db';
 import { gameMaps, mapHexes, mapLandmarks } from '@/db/schema';
-import { requireGM } from '@/lib/auth';
+import { requireGM, requireGameParticipant } from '@/lib/auth';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
+
+const createLandmarkSchema = z.object({
+  hexId: z.string().min(1),
+  name: z.string().trim().min(1),
+  kind: z.string().trim().min(1),
+  description: z.string().nullable().optional(),
+});
 
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ gameId: string }> }
 ) {
-  const { gameId } = await params;
-  const url = new URL(request.url);
-  const hexId = url.searchParams.get('hexId');
+  try {
+    const { gameId } = await params;
+    await requireGameParticipant(gameId);
+    const url = new URL(request.url);
+    const hexId = url.searchParams.get('hexId');
 
-  const landmarks = hexId
-    ? await db.select().from(mapLandmarks).where(and(
-      eq(mapLandmarks.gameId, gameId),
-      eq(mapLandmarks.hexId, hexId),
-    ))
-    : await db.select().from(mapLandmarks).where(eq(mapLandmarks.gameId, gameId));
+    const landmarks = hexId
+      ? await db.select().from(mapLandmarks).where(and(
+        eq(mapLandmarks.gameId, gameId),
+        eq(mapLandmarks.hexId, hexId),
+      ))
+      : await db.select().from(mapLandmarks).where(eq(mapLandmarks.gameId, gameId));
 
-  return NextResponse.json(landmarks);
+    return NextResponse.json(landmarks);
+  } catch (error) {
+    return handleApiError(error);
+  }
 }
 
 export async function POST(
@@ -31,11 +44,7 @@ export async function POST(
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    const body = await request.json();
-
-    if (!body.hexId || !body.name || !body.kind) {
-      return NextResponse.json({ error: 'hexId, name, and kind are required' }, { status: 400 });
-    }
+    const body = await parseJsonBody(request, createLandmarkSchema);
 
     const gameMap = await db.select().from(gameMaps).where(eq(gameMaps.gameId, gameId)).get();
     if (!gameMap) {
@@ -73,8 +82,6 @@ export async function POST(
       description: body.description ?? null,
     }, { status: 201 });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

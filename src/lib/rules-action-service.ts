@@ -1,14 +1,13 @@
 import { and, eq, inArray, or } from 'drizzle-orm';
-import { createRequire } from 'node:module';
 import { v4 as uuid } from 'uuid';
-import type { DB, DatabaseExecutor } from '@/db';
+import { db as defaultDb, type DatabaseExecutor } from '@/db';
 import {
   armies,
   buildings,
   fleets,
   games,
   guildsOrdersSocieties,
-  gosRealms,
+  gosRealmMemberships,
   mapHexes,
   realms,
   resourceSites,
@@ -35,7 +34,6 @@ import {
   getRecruitPerSeason,
   getSettlementTroopCap,
 } from '@/lib/game-logic/recruitment';
-import { parseJson } from '@/lib/json';
 import type {
   BuildingLocationType,
   BuildingSize,
@@ -87,10 +85,6 @@ const WALL_SIZE_BY_SETTLEMENT: Record<SettlementSize, BuildingSize> = {
   Town: 'Medium',
   City: 'Large',
 };
-const require = createRequire(import.meta.url);
-
-let cachedDefaultDb: DB | null = null;
-
 interface GosReference {
   id: string;
   type: GOSType;
@@ -316,16 +310,6 @@ interface CreateTradeRouteInput {
 
 function dedupe<T>(values: T[]) {
   return [...new Set(values)];
-}
-
-function resolveDatabase(database?: DatabaseExecutor): DatabaseExecutor {
-  if (database) return database;
-
-  if (!cachedDefaultDb) {
-    cachedDefaultDb = require('../db').db as DB;
-  }
-
-  return cachedDefaultDb;
 }
 
 function assertKnownBuildingType(type: string): BuildingType {
@@ -1367,8 +1351,8 @@ function loadRealmRuleAccess(database: DatabaseExecutor, gameId: string, realmId
     type: guildsOrdersSocieties.type,
   })
     .from(guildsOrdersSocieties)
-    .innerJoin(gosRealms, eq(gosRealms.gosId, guildsOrdersSocieties.id))
-    .where(eq(gosRealms.realmId, realm.id))
+    .innerJoin(gosRealmMemberships, eq(gosRealmMemberships.gosId, guildsOrdersSocieties.id))
+    .where(eq(gosRealmMemberships.realmId, realm.id))
     .all();
 
   return {
@@ -1381,11 +1365,9 @@ function loadRealmRuleAccess(database: DatabaseExecutor, gameId: string, realmId
       .filter((building) => building.isOperational && building.constructionTurnsRemaining <= 0)
       .map((building) => building.type as BuildingType)),
     gos: gosRows.map((row) => ({ id: row.id, type: row.type as GOSType })),
-    traditions: parseJson<Tradition[]>(realm.traditions, []),
-    localTechnicalKnowledge: dedupe(parseJson<string[]>(realm.technicalKnowledge, [])),
-    tradedTechnicalKnowledge: dedupe(partnerRealms.flatMap((partnerRealm) => (
-      parseJson<string[]>(partnerRealm.technicalKnowledge, [])
-    ))),
+    traditions: realm.traditions,
+    localTechnicalKnowledge: realm.technicalKnowledge,
+    tradedTechnicalKnowledge: dedupe(partnerRealms.flatMap((partnerRealm) => partnerRealm.technicalKnowledge)),
     hasFoodAccess: hasRealmFoodAccess(realmTerritories, realmSettlements, realmBuildingRows),
     allRealmBuildingTypes: dedupe(realmBuildingRows.map((building) => building.type as BuildingType)),
   };
@@ -1411,7 +1393,7 @@ export function createBuilding(
   input: CreateBuildingInput,
   options: { database?: DatabaseExecutor; idGenerator?: IdGenerator; chargeTreasury?: boolean } = {},
 ) {
-  const database = resolveDatabase(options.database);
+  const database = options.database ?? defaultDb;
   return database.transaction((tx) => {
     const requestedHex = loadLandHex(tx, input.hexId ?? null);
     const settlement = loadSettlement(tx, input.settlementId ?? null);
@@ -1536,7 +1518,7 @@ export function prepareRealmBuildingCreation(
   input: CreateBuildingInput,
   options: { database?: DatabaseExecutor; idGenerator?: IdGenerator } = {},
 ) {
-  const database = resolveDatabase(options.database);
+  const database = options.database ?? defaultDb;
   const settlement = loadSettlement(database, input.settlementId ?? null);
   if (input.settlementId && !settlement) {
     throw new RuleValidationError('Settlement not found', 404, 'settlement_not_found', { settlementId: input.settlementId });
@@ -1593,7 +1575,7 @@ export function prepareRealmBuildingUpgrade(
   input: UpgradeBuildingInput,
   options: { database?: DatabaseExecutor } = {},
 ) {
-  const database = resolveDatabase(options.database);
+  const database = options.database ?? defaultDb;
   const currentBuilding = database.select().from(buildings)
     .where(eq(buildings.id, input.buildingId))
     .get();
@@ -1659,7 +1641,7 @@ export function upgradeBuilding(
   input: UpgradeBuildingInput,
   options: { database?: DatabaseExecutor; chargeTreasury?: boolean } = {},
 ) {
-  const database = resolveDatabase(options.database);
+  const database = options.database ?? defaultDb;
   return database.transaction((tx) => {
     const currentBuilding = tx.select().from(buildings)
       .where(eq(buildings.id, input.buildingId))
@@ -1745,7 +1727,7 @@ export async function createResourceSite(
   input: CreateResourceSiteInput,
   options: { database?: DatabaseExecutor; idGenerator?: IdGenerator } = {},
 ) {
-  const database = resolveDatabase(options.database);
+  const database = options.database ?? defaultDb;
   const territory = loadTerritory(database, gameId, input.territoryId ?? null);
   const settlement = loadSettlement(database, input.settlementId ?? null);
 
@@ -1768,7 +1750,7 @@ export function createTroopRecruitment(
   input: CreateTroopInput,
   options: { database?: DatabaseExecutor; idGenerator?: IdGenerator } = {},
 ) {
-  const database = resolveDatabase(options.database);
+  const database = options.database ?? defaultDb;
   const realmId = input.realmId ?? null;
 
   if (!realmId) {
@@ -1978,7 +1960,7 @@ export function prepareRealmTroopRecruitment(
   input: CreateTroopInput,
   options: { database?: DatabaseExecutor; idGenerator?: IdGenerator } = {},
 ) {
-  const database = resolveDatabase(options.database);
+  const database = options.database ?? defaultDb;
   const recruitmentSettlementId = input.recruitmentSettlementId ?? null;
 
   if (!recruitmentSettlementId) {
@@ -2075,7 +2057,7 @@ export async function createShipConstruction(
   input: CreateShipInput,
   options: { database?: DatabaseExecutor; idGenerator?: IdGenerator } = {},
 ) {
-  const database = resolveDatabase(options.database);
+  const database = options.database ?? defaultDb;
   const realmId = input.realmId ?? null;
 
   if (!realmId) {
@@ -2151,7 +2133,7 @@ export function prepareRealmShipConstruction(
   input: CreateShipInput,
   options: { database?: DatabaseExecutor; idGenerator?: IdGenerator } = {},
 ) {
-  const database = resolveDatabase(options.database);
+  const database = options.database ?? defaultDb;
   const settlementId = input.settlementId ?? null;
 
   if (!settlementId) {
@@ -2232,7 +2214,7 @@ export async function createTradeRoute(
   input: CreateTradeRouteInput,
   options: { database?: DatabaseExecutor; idGenerator?: IdGenerator } = {},
 ) {
-  const database = resolveDatabase(options.database);
+  const database = options.database ?? defaultDb;
   const realm1Id = input.realm1Id ?? null;
   const realm2Id = input.realm2Id ?? null;
   const settlement1 = loadSettlement(database, input.settlement1Id ?? null);

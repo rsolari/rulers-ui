@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
-import type { GameInitState, GamePhase, GMSetupState, PlayerSetupState } from '@/types/game';
+import type { GameInitState, GMSetupState, PlayerSetupState } from '@/types/game';
 
 type GameRole = 'gm' | 'player' | null;
 
@@ -9,7 +9,6 @@ interface RoleState {
   role: GameRole;
   gameId: string | null;
   realmId: string | null;
-  gamePhase: GamePhase | null;
   initState: GameInitState | null;
   gmSetupState: GMSetupState | null;
   playerSetupState: PlayerSetupState | null;
@@ -26,7 +25,6 @@ const initialState: SessionState = {
   role: null,
   gameId: null,
   realmId: null,
-  gamePhase: null,
   initState: null,
   gmSetupState: null,
   playerSetupState: null,
@@ -63,7 +61,6 @@ export function useRole(): RoleState {
           role: session.role ?? null,
           gameId: session.gameId ?? null,
           realmId: session.realmId ?? null,
-          gamePhase: session.gamePhase ?? null,
           initState: session.initState ?? null,
           gmSetupState: session.gmSetupState ?? null,
           playerSetupState: session.playerSetupState ?? null,

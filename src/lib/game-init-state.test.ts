@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deriveGameInitState, derivePlayerSetupState, toLegacyGamePhase } from './game-init-state';
+import { deriveGameInitState, derivePlayerSetupState } from './game-init-state';
 
 describe('game init state helpers', () => {
   it('keeps world setup as a hard gate', () => {
@@ -64,11 +64,5 @@ describe('game init state helpers', () => {
         economyInitialized: true,
       },
     })).toBe('ready');
-  });
-
-  it('maps init states back to the legacy phase compatibility enum', () => {
-    expect(toLegacyGamePhase('gm_world_setup')).toBe('Setup');
-    expect(toLegacyGamePhase('parallel_final_setup')).toBe('RealmCreation');
-    expect(toLegacyGamePhase('active')).toBe('Active');
   });
 });

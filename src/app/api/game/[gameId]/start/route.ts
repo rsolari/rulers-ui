@@ -45,12 +45,12 @@ export async function POST(
     await db.transaction((tx) => {
       seedGosStartingTreasuries(tx, gameId);
       tx.update(games)
-        .set({ initState: 'active', gamePhase: 'Active' })
+        .set({ initState: 'active' })
         .where(eq(games.id, gameId))
         .run();
     });
 
-    return NextResponse.json({ gameId, gamePhase: 'Active', initState: 'active' });
+    return NextResponse.json({ gameId, initState: 'active' });
   } catch (error) {
     const errorResponse = apiErrorResponse(error);
     if (errorResponse) return errorResponse;

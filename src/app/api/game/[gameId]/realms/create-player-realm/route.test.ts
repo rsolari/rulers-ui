@@ -159,11 +159,10 @@ describe('POST /api/game/[gameId]/realms/create-player-realm', () => {
           rulerNobleId: null,
           heirNobleId: null,
           actingRulerNobleId: null,
-          traditions: JSON.stringify([]),
+          traditions: [],
           isNPC: false,
           treasury: 13950,
           taxType: 'Tribute',
-          turmoilSources: '[]',
           color: '#8b2020',
         },
       },
@@ -286,13 +285,6 @@ describe('POST /api/game/[gameId]/realms/create-player-realm', () => {
           armyId: null,
           garrisonSettlementId: 'uuid-2',
           recruitmentTurnsRemaining: 0,
-        },
-      },
-      {
-        kind: 'update',
-        table: realms,
-        values: {
-          capitalSettlementId: 'uuid-2',
         },
       },
       {

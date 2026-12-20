@@ -1,9 +1,9 @@
+import { randomInt } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { and, eq } from 'drizzle-orm';
 import { db } from '@/db';
 import { games, playerSlots, realms } from '@/db/schema';
-import { toLegacyGamePhase } from '@/lib/game-init-state';
-import type { GameInitState, GamePhase, GMSetupState, PlayerSetupState } from '@/types/game';
+import type { GameInitState, GMSetupState, PlayerSetupState } from '@/types/game';
 
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 30;
 
@@ -11,7 +11,6 @@ const NULL_SESSION: PublicSession = {
   role: null,
   gameId: null,
   realmId: null,
-  gamePhase: null,
   initState: null,
   gmSetupState: null,
   playerSetupState: null,
@@ -32,7 +31,6 @@ interface PublicSession {
   role: 'gm' | 'player' | null;
   gameId: string | null;
   realmId: string | null;
-  gamePhase: GamePhase | null;
   initState: GameInitState | null;
   gmSetupState: GMSetupState | null;
   playerSetupState: PlayerSetupState | null;
@@ -58,7 +56,7 @@ export function generateGameCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
   for (let i = 0; i < 6; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
+    code += chars[randomInt(0, chars.length)];
   }
   return code;
 }
@@ -103,7 +101,6 @@ export async function resolveSessionFromCookies(): Promise<PublicSession> {
       ...NULL_SESSION,
       role: 'gm',
       gameId: game.id,
-      gamePhase: toLegacyGamePhase(game.initState),
       initState: game.initState,
       gmSetupState: game.gmSetupState,
     };
@@ -130,7 +127,6 @@ export async function resolveSessionFromCookies(): Promise<PublicSession> {
     role: 'player',
     gameId: game.id,
     realmId: slot.realmId ?? null,
-    gamePhase: toLegacyGamePhase(game.initState),
     initState: game.initState,
     gmSetupState: game.gmSetupState,
     playerSetupState: slot.setupState,
@@ -254,4 +250,30 @@ export async function requireOwnedRealmAccess(gameId: string, requestedRealmId?:
 
   const realm = await requireRealmOwner(gameId, requestedRealmId);
   return { realm, realmId: requestedRealmId, session };
+}
+
+export async function requireGameParticipant(gameId: string) {
+  const game = await requireGame(gameId);
+  const session = await resolveSessionFromCookies();
+
+  if (session.gameId !== gameId || (session.role !== 'gm' && session.role !== 'player')) {
+    throw new AuthError('Game membership required', 403);
+  }
+
+  return {
+    game,
+    session,
+    isGm: session.role === 'gm',
+    realmId: session.realmId,
+  };
+}
+
+export async function requireAuthenticatedSession() {
+  const session = await resolveSessionFromCookies();
+
+  if (session.gameId === null || (session.role !== 'gm' && session.role !== 'player')) {
+    throw new AuthError('Authentication required', 401);
+  }
+
+  return session;
 }

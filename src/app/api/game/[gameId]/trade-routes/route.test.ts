@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const authMocks = vi.hoisted(() => ({
   requireGM: vi.fn(),
+  requireGameParticipant: vi.fn(),
   isAuthError: vi.fn((error: unknown) => (
     typeof error === 'object' &&
     error !== null &&
@@ -29,9 +30,16 @@ describe('/api/game/[gameId]/trade-routes', () => {
     vi.clearAllMocks();
   });
 
-  it('returns the derived trade overview for the game', async () => {
+  it('returns the derived trade overview for the GM', async () => {
+    authMocks.requireGameParticipant.mockResolvedValue({
+      game: { id: 'game-1' },
+      isGm: true,
+      realmId: null,
+    });
     economyMocks.getTradeRouteOverview.mockReturnValue([{
       id: 'trade-1',
+      realm1Id: 'realm-1',
+      realm2Id: 'realm-2',
       productsExported1to2: '["Gold"]',
       productsExported2to1: '[]',
     }]);
@@ -40,12 +48,38 @@ describe('/api/game/[gameId]/trade-routes', () => {
       params: Promise.resolve({ gameId: 'game-1' }),
     });
 
+    expect(authMocks.requireGameParticipant).toHaveBeenCalledWith('game-1');
     expect(economyMocks.getTradeRouteOverview).toHaveBeenCalledWith('game-1');
     await expect(response.json()).resolves.toEqual([{
       id: 'trade-1',
+      realm1Id: 'realm-1',
+      realm2Id: 'realm-2',
       productsExported1to2: '["Gold"]',
       productsExported2to1: '[]',
     }]);
+  });
+
+  it('filters trade routes to the player realm for non-GM participants', async () => {
+    authMocks.requireGameParticipant.mockResolvedValue({
+      game: { id: 'game-1' },
+      isGm: false,
+      realmId: 'realm-1',
+    });
+    economyMocks.getTradeRouteOverview.mockReturnValue([
+      { id: 'trade-1', realm1Id: 'realm-1', realm2Id: 'realm-2' },
+      { id: 'trade-2', realm1Id: 'realm-2', realm2Id: 'realm-3' },
+      { id: 'trade-3', realm1Id: 'realm-3', realm2Id: 'realm-1' },
+    ]);
+
+    const response = await GET(new Request('http://localhost/api/game/game-1/trade-routes'), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([
+      { id: 'trade-1', realm1Id: 'realm-1', realm2Id: 'realm-2' },
+      { id: 'trade-3', realm1Id: 'realm-3', realm2Id: 'realm-1' },
+    ]);
   });
 
   it('creates trade routes through the shared service and returns empty derived caches initially', async () => {

@@ -7,8 +7,7 @@ import { apiErrorResponse } from '@/lib/api-errors';
 import { requireGM } from '@/lib/auth';
 import { isSettlementHexAvailable } from '@/lib/game-logic/maps';
 import { calculateRealmStartingTreasury, initializeRealmCapital } from '@/lib/game-logic/realm-bootstrap';
-import { parseJson } from '@/lib/json';
-import type { Season, Tradition } from '@/types/game';
+import type { Season } from '@/types/game';
 
 export async function POST(
   request: Request,
@@ -33,7 +32,6 @@ export async function POST(
       name: realms.name,
       isNPC: realms.isNPC,
       treasury: realms.treasury,
-      capitalSettlementId: realms.capitalSettlementId,
       traditions: realms.traditions,
     })
       .from(realms)
@@ -46,10 +44,6 @@ export async function POST(
 
     if (!realm.isNPC) {
       return NextResponse.json({ error: 'Capital placement is only available for NPC realms' }, { status: 400 });
-    }
-
-    if (realm.capitalSettlementId) {
-      return NextResponse.json({ error: 'Realm already has a capital' }, { status: 409 });
     }
 
     const territory = await db.select({
@@ -88,7 +82,7 @@ export async function POST(
       );
     }
 
-    const traditions = parseJson<Tradition[]>(realm.traditions, []);
+    const { traditions } = realm;
 
     const territorySettlements = await db.select().from(settlements)
       .where(eq(settlements.territoryId, territoryId))
@@ -126,6 +120,12 @@ export async function POST(
       : realm.treasury;
 
     const result = db.transaction((tx) => {
+      const existingCapital = tx.select({ id: settlements.id })
+        .from(settlements)
+        .where(and(eq(settlements.realmId, realmId), eq(settlements.isCapital, true)))
+        .get();
+      if (existingCapital) return null;
+
       const capitalResult = initializeRealmCapital(tx, {
         realmId,
         territoryId,
@@ -145,6 +145,10 @@ export async function POST(
 
       return capitalResult;
     });
+
+    if (!result) {
+      return NextResponse.json({ error: 'Realm already has a capital' }, { status: 409 });
+    }
 
     return NextResponse.json({
       capitalSettlementId: result.capitalSettlementId,

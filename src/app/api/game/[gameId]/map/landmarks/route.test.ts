@@ -26,6 +26,7 @@ const dbMocks = vi.hoisted(() => {
 
 const authMocks = vi.hoisted(() => ({
   requireGM: vi.fn(),
+  requireGameParticipant: vi.fn(),
   isAuthError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'status' in error),
 }));
 
@@ -47,7 +48,12 @@ describe('GET/POST /api/game/[gameId]/map/landmarks', () => {
     uuidMock.mockReset();
   });
 
-  it('lists landmarks for a game', async () => {
+  it('lists landmarks for a game participant', async () => {
+    authMocks.requireGameParticipant.mockResolvedValue({
+      game: { id: 'game-1' },
+      isGm: false,
+      realmId: 'realm-1',
+    });
     dbMocks.listQueue.push([
       { id: 'landmark-1', gameId: 'game-1', hexId: 'hex-1', name: 'Old Tower', kind: 'ruin', description: null },
     ]);
@@ -56,10 +62,25 @@ describe('GET/POST /api/game/[gameId]/map/landmarks', () => {
       params: Promise.resolve({ gameId: 'game-1' }),
     });
 
+    expect(authMocks.requireGameParticipant).toHaveBeenCalledWith('game-1');
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual([
       { id: 'landmark-1', gameId: 'game-1', hexId: 'hex-1', name: 'Old Tower', kind: 'ruin', description: null },
     ]);
+  });
+
+  it('rejects non-participants on GET with 403', async () => {
+    authMocks.requireGameParticipant.mockRejectedValue({
+      message: 'Game membership required',
+      status: 403,
+    });
+
+    const response = await GET(new Request('http://localhost/api/game/game-1/map/landmarks'), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: 'Game membership required' });
   });
 
   it('creates a landmark on a land hex', async () => {

@@ -1,232 +1,209 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DB } from '@/db';
+import { migrateDatabase } from '@/db/migrate';
+import * as schema from '@/db/schema';
+import { getGameSetupReadiness } from '@/lib/game-init-state';
+import { GET, PATCH, POST } from './route';
 
-const authMocks = vi.hoisted(() => ({
-  requireGM: vi.fn(),
-  requireRealmOwner: vi.fn(),
-  isAuthError: vi.fn((error: unknown) => (
-    typeof error === 'object' &&
-    error !== null &&
-    'status' in error
-  )),
+const requestCookies = vi.hoisted(() => new Map<string, string>());
+vi.mock('next/headers', () => ({
+  cookies: async () => ({
+    get(name: string) {
+      const value = requestCookies.get(name);
+      return value === undefined ? undefined : { value };
+    },
+  }),
 }));
 
-const recomputeGameInitStateMock = vi.hoisted(() => vi.fn());
-const dbMocks = vi.hoisted(() => ({
-  select: vi.fn(),
-  transaction: vi.fn(),
-}));
-
-vi.mock('uuid', () => ({
-  v4: () => 'gos-1',
-}));
-
-vi.mock('@/lib/auth', () => authMocks);
-vi.mock('@/lib/game-init-state', () => ({
-  recomputeGameInitState: recomputeGameInitStateMock,
-}));
+let sqlite: InstanceType<typeof Database>;
+let database: DB;
 vi.mock('@/db', () => ({
-  db: {
-    select: dbMocks.select,
-    transaction: dbMocks.transaction,
-  },
+  db: new Proxy({} as DB, {
+    get(_target, key) {
+      const value = Reflect.get(database, key);
+      return typeof value === 'function' ? value.bind(database) : value;
+    },
+  }),
 }));
 
-import { GET, POST } from './route';
+const gosUrl = 'http://localhost/api/game/game-1/gos';
+const context = { params: Promise.resolve({ gameId: 'game-1' }) };
 
-function mockSelectInnerJoinWhereOnce(result: unknown) {
-  const where = vi.fn().mockResolvedValue(result);
-  const innerJoin = vi.fn(() => ({ where }));
-  const from = vi.fn(() => ({ innerJoin }));
-  dbMocks.select.mockReturnValueOnce({ from });
-}
-
-function mockSelectWhereOnce(result: unknown) {
-  const where = vi.fn().mockResolvedValue(result);
-  const from = vi.fn(() => ({ where }));
-  dbMocks.select.mockReturnValueOnce({ from });
-}
-
-describe('GET /api/game/[gameId]/gos', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+function gosRequest(method: 'POST' | 'PATCH', body: Record<string, unknown>) {
+  return new Request(gosUrl, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
   });
+}
 
-  it('returns shared realm membership details alongside the GOS row', async () => {
-    mockSelectInnerJoinWhereOnce([
-      {
-        id: 'gos-1',
+beforeEach(() => {
+  sqlite = new Database(':memory:');
+  migrateDatabase(sqlite);
+  database = drizzle(sqlite, { schema });
+  database.insert(schema.games).values([
+    { id: 'game-1', name: 'Game', gmCode: 'GM1', playerCode: 'PL1' },
+    { id: 'game-other', name: 'Other game', gmCode: 'GM2', playerCode: 'PL2' },
+  ]).run();
+  database.insert(schema.realms).values([
+    { id: 'realm-1', gameId: 'game-1', name: 'Albion', governmentType: 'Monarch' },
+    { id: 'realm-2', gameId: 'game-1', name: 'Burgund', governmentType: 'Monarch' },
+    { id: 'realm-3', gameId: 'game-1', name: 'Caledon', governmentType: 'Monarch' },
+    { id: 'realm-other', gameId: 'game-other', name: 'Other realm', governmentType: 'Monarch' },
+  ]).run();
+  database.insert(schema.territories).values([
+    { id: 'territory-1', gameId: 'game-1', realmId: 'realm-1', name: 'First territory' },
+    { id: 'territory-2', gameId: 'game-1', realmId: 'realm-2', name: 'Second territory' },
+  ]).run();
+  database.insert(schema.playerSlots).values([
+    { id: 'slot-1', gameId: 'game-1', realmId: 'realm-1', territoryId: 'territory-1', claimCode: 'SLOT1' },
+    { id: 'slot-2', gameId: 'game-1', realmId: 'realm-2', territoryId: 'territory-2', claimCode: 'SLOT2' },
+  ]).run();
+  requestCookies.clear();
+  requestCookies.set('rulers-game-id', 'game-1');
+  requestCookies.set('rulers-gm-code', 'GM1');
+});
+
+afterEach(() => {
+  sqlite.close();
+});
+
+describe('GOS realm membership', () => {
+  it('lists owner-only and shared GOS without storing the owner as an affiliation', async () => {
+    const ownerOnly = await POST(gosRequest('POST', {
+      realmId: 'realm-1', name: 'Masons Guild', type: 'Guild',
+    }), context);
+    expect(ownerOnly.status).toBe(200);
+    const { id: ownerOnlyId } = await ownerOnly.json();
+
+    const shared = await POST(gosRequest('POST', {
+      realmId: 'realm-1', realmIds: ['realm-2', 'realm-1', ' realm-1 '], name: 'Pilgrim Road Guild', type: 'Guild',
+    }), context);
+    expect(shared.status).toBe(200);
+    const sharedGos = await shared.json();
+    expect(sharedGos.realmId).toBe('realm-1');
+    expect(database.select().from(schema.gosRealmAffiliations).all()).toEqual([
+      { gosId: sharedGos.id, realmId: 'realm-2' },
+    ]);
+
+    const ownerList = await GET(new Request(`${gosUrl}?realmId=realm-1`), context);
+    expect(ownerList.status).toBe(200);
+    expect(await ownerList.json()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: ownerOnlyId, realmIds: ['realm-1'], isShared: false }),
+      expect.objectContaining({ id: sharedGos.id, realmIds: ['realm-1', 'realm-2'], isShared: true }),
+    ]));
+
+    const affiliateList = await GET(new Request(`${gosUrl}?realmId=realm-2`), context);
+    expect(affiliateList.status).toBe(200);
+    await expect(affiliateList.json()).resolves.toEqual([
+      expect.objectContaining({
+        id: sharedGos.id,
         realmId: 'realm-1',
-        name: 'Order of the Bridge',
-        type: 'Order',
-        focus: 'Trade',
-        leaderId: 'noble-1',
-        treasury: 350,
-        creationSource: 'tradition:Mercantile',
-        monopolyProduct: null,
-        alcoveNames: '["Dock priests"]',
-        centreNames: null,
-        firstBuildingId: null,
-      },
-    ]);
-    mockSelectInnerJoinWhereOnce([
-      { gosId: 'gos-1', realmId: 'realm-1', realmName: 'Albion' },
-      { gosId: 'gos-1', realmId: 'realm-2', realmName: 'Burgund' },
-    ]);
-    mockSelectWhereOnce([
-      { id: 'noble-1', name: 'Lady Merrow', gmStatusText: null },
-    ]);
-
-    const response = await GET(
-      new Request('http://localhost/api/game/game-1/gos?realmId=realm-1'),
-      { params: Promise.resolve({ gameId: 'game-1' }) },
-    );
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual([
-      {
-        id: 'gos-1',
-        realmId: 'realm-1',
-        name: 'Order of the Bridge',
-        type: 'Order',
-        focus: 'Trade',
-        leaderId: 'noble-1',
-        leader: { id: 'noble-1', name: 'Lady Merrow', gmStatusText: null },
-        treasury: 350,
-        creationSource: 'tradition:Mercantile',
-        monopolyProduct: null,
-        alcoveNames: ['Dock priests'],
-        centreNames: [],
-        firstBuildingId: null,
-        realmIds: ['realm-1', 'realm-2'],
         realms: [
           { id: 'realm-1', name: 'Albion', isPrimary: true },
           { id: 'realm-2', name: 'Burgund', isPrimary: false },
         ],
-        isShared: true,
-      },
-    ]);
-  });
-
-  it('returns all GOS across all realms when all=true (GM-only)', async () => {
-    authMocks.requireGM.mockResolvedValue({ id: 'game-1' });
-
-    mockSelectInnerJoinWhereOnce([
-      {
-        id: 'gos-1',
-        realmId: 'realm-1',
-        name: 'Order of the Bridge',
-        type: 'Order',
-        focus: 'Trade',
-        leaderId: null,
-        treasury: 200,
-        creationSource: null,
-        monopolyProduct: null,
-        alcoveNames: null,
-        centreNames: null,
-        firstBuildingId: null,
-      },
-      {
-        id: 'gos-2',
-        realmId: 'realm-2',
-        name: 'Merchants Guild',
-        type: 'Guild',
-        focus: 'Commerce',
-        leaderId: null,
-        treasury: 500,
-        creationSource: null,
-        monopolyProduct: 'Silk',
-        alcoveNames: null,
-        centreNames: null,
-        firstBuildingId: null,
-      },
-    ]);
-    mockSelectInnerJoinWhereOnce([
-      { gosId: 'gos-1', realmId: 'realm-1', realmName: 'Albion' },
-      { gosId: 'gos-2', realmId: 'realm-2', realmName: 'Burgund' },
-    ]);
-    mockSelectWhereOnce([]);
-
-    const response = await GET(
-      new Request('http://localhost/api/game/game-1/gos?all=true'),
-      { params: Promise.resolve({ gameId: 'game-1' }) },
-    );
-
-    expect(authMocks.requireGM).toHaveBeenCalledWith('game-1');
-    expect(response.status).toBe(200);
-    const data = await response.json();
-    expect(data).toHaveLength(2);
-    expect(data[0].name).toBe('Order of the Bridge');
-    expect(data[1].name).toBe('Merchants Guild');
-    expect(data[1].monopolyProduct).toBe('Silk');
-  });
-});
-
-describe('POST /api/game/[gameId]/gos', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('creates a GOS row plus its realm memberships', async () => {
-    authMocks.requireRealmOwner.mockResolvedValue({ id: 'realm-1' });
-
-    const gosInsertRun = vi.fn();
-    const gosInsertValues = vi.fn(() => ({ run: gosInsertRun }));
-    const realmInsertRun = vi.fn();
-    const realmInsertValues = vi.fn(() => ({ run: realmInsertRun }));
-    const tx = {
-      insert: vi.fn()
-        .mockReturnValueOnce({ values: gosInsertValues })
-        .mockReturnValueOnce({ values: realmInsertValues }),
-    };
-
-    dbMocks.transaction.mockImplementation((callback: (transaction: typeof tx) => unknown) => callback(tx));
-
-    const response = await POST(new Request('http://localhost/api/game/game-1/gos', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        realmId: 'realm-1',
-        realmIds: ['realm-1', 'realm-2'],
-        name: 'Pilgrim Road Guild',
-        type: 'Guild',
-        focus: 'Faith',
       }),
-    }), {
-      params: Promise.resolve({ gameId: 'game-1' }),
-    });
-
-    expect(authMocks.requireRealmOwner).toHaveBeenNthCalledWith(1, 'game-1', 'realm-1');
-    expect(authMocks.requireRealmOwner).toHaveBeenNthCalledWith(2, 'game-1', 'realm-2');
-    expect(gosInsertValues).toHaveBeenCalledWith({
-      id: 'gos-1',
-      realmId: 'realm-1',
-      name: 'Pilgrim Road Guild',
-      type: 'Guild',
-      focus: 'Faith',
-      leaderId: null,
-      treasury: 0,
-      creationSource: null,
-      monopolyProduct: null,
-      alcoveNames: null,
-      centreNames: null,
-      firstBuildingId: null,
-    });
-    expect(realmInsertValues).toHaveBeenCalledWith([
-      { gosId: 'gos-1', realmId: 'realm-1' },
-      { gosId: 'gos-1', realmId: 'realm-2' },
     ]);
-    expect(recomputeGameInitStateMock).toHaveBeenCalledWith('game-1');
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({
-      id: 'gos-1',
-      realmId: 'realm-1',
-      realmIds: ['realm-1', 'realm-2'],
-      name: 'Pilgrim Road Guild',
-      type: 'Guild',
-      focus: 'Faith',
-      treasury: 0,
-      alcoveNames: [],
-      centreNames: [],
-    });
+
+    const readiness = await getGameSetupReadiness('game-1');
+    expect(readiness?.playerStatuses.map((slot) => slot.checklist.guildOrderSocietySetupCompleted)).toEqual([true, true]);
+  });
+
+  it('replaces or clears only affiliations even when the owner is omitted', async () => {
+    database.insert(schema.guildsOrdersSocieties).values({
+      id: 'gos-1', ownerRealmId: 'realm-1', name: 'Masons Guild', type: 'Guild', treasury: 350,
+    }).run();
+    database.insert(schema.gosRealmAffiliations).values({ gosId: 'gos-1', realmId: 'realm-2' }).run();
+
+    const changed = await PATCH(gosRequest('PATCH', { gosId: 'gos-1', realmIds: ['realm-3'] }), context);
+    expect(changed.status).toBe(200);
+    const previousAffiliate = await GET(new Request(`${gosUrl}?realmId=realm-2`), context);
+    await expect(previousAffiliate.json()).resolves.toEqual([]);
+    const newAffiliate = await GET(new Request(`${gosUrl}?realmId=realm-3`), context);
+    await expect(newAffiliate.json()).resolves.toEqual([
+      expect.objectContaining({ id: 'gos-1', realmId: 'realm-1', realmIds: ['realm-1', 'realm-3'], treasury: 350 }),
+    ]);
+
+    const withOwner = await PATCH(gosRequest('PATCH', { gosId: 'gos-1', realmIds: ['realm-1', 'realm-3'] }), context);
+    expect(withOwner.status).toBe(200);
+    expect(database.select().from(schema.gosRealmAffiliations).all()).toEqual([
+      { gosId: 'gos-1', realmId: 'realm-3' },
+    ]);
+
+    const cleared = await PATCH(gosRequest('PATCH', { gosId: 'gos-1', realmIds: [] }), context);
+    expect(cleared.status).toBe(200);
+    const ownerList = await GET(new Request(`${gosUrl}?realmId=realm-1`), context);
+    await expect(ownerList.json()).resolves.toEqual([
+      expect.objectContaining({ id: 'gos-1', realmId: 'realm-1', realmIds: ['realm-1'], isShared: false }),
+    ]);
+    const clearedAffiliate = await GET(new Request(`${gosUrl}?realmId=realm-3`), context);
+    await expect(clearedAffiliate.json()).resolves.toEqual([]);
+  });
+
+  it('shows a shared leader to an affiliated player without GM notes or other-realm access', async () => {
+    database.insert(schema.nobleFamilies).values({ id: 'family-1', realmId: 'realm-1', name: 'Merrow' }).run();
+    database.insert(schema.nobles).values({
+      id: 'noble-1', familyId: 'family-1', realmId: 'realm-1', originRealmId: 'realm-1',
+      name: 'Lady Merrow', age: 'Adult', gender: 'Female', gmStatusText: 'Plotting a coup',
+    }).run();
+    database.insert(schema.guildsOrdersSocieties).values({
+      id: 'gos-1', ownerRealmId: 'realm-1', leaderId: 'noble-1', name: 'Order of the Bridge', type: 'Order',
+      alcoveNames: '["Dock priests"]',
+    }).run();
+    database.insert(schema.gosRealmAffiliations).values({ gosId: 'gos-1', realmId: 'realm-2' }).run();
+
+    const allForGm = await GET(new Request(`${gosUrl}?all=true`), context);
+    await expect(allForGm.json()).resolves.toEqual([
+      expect.objectContaining({ id: 'gos-1', leader: { id: 'noble-1', name: 'Lady Merrow', gmStatusText: 'Plotting a coup' } }),
+    ]);
+
+    requestCookies.delete('rulers-gm-code');
+    requestCookies.set('rulers-claim-code', 'SLOT2');
+    const ownRealm = await GET(new Request(`${gosUrl}?realmId=realm-2`), context);
+    expect(ownRealm.status).toBe(200);
+    await expect(ownRealm.json()).resolves.toEqual([
+      expect.objectContaining({
+        id: 'gos-1',
+        leader: { id: 'noble-1', name: 'Lady Merrow', gmStatusText: null },
+        alcoveNames: ['Dock priests'],
+        centreNames: [],
+      }),
+    ]);
+
+    const ownerRealm = await GET(new Request(`${gosUrl}?realmId=realm-1`), context);
+    expect(ownerRealm.status).toBe(403);
+    await expect(ownerRealm.json()).resolves.toEqual({ error: 'Realm ownership required' });
+    const allForPlayer = await GET(new Request(`${gosUrl}?all=true`), context);
+    expect(allForPlayer.status).toBe(403);
+    await expect(allForPlayer.json()).resolves.toEqual({ error: 'GM access required' });
+  });
+
+  it('scopes GM queries and affiliation updates to the game of the owning realm', async () => {
+    database.insert(schema.guildsOrdersSocieties).values([
+      { id: 'gos-1', ownerRealmId: 'realm-1', name: 'Masons Guild', type: 'Guild' },
+      { id: 'gos-2', ownerRealmId: 'realm-2', name: 'Merchants Guild', type: 'Guild', monopolyProduct: 'Silk' },
+      { id: 'gos-other', ownerRealmId: 'realm-other', name: 'Other Guild', type: 'Guild' },
+    ]).run();
+    database.insert(schema.gosRealmAffiliations).values({ gosId: 'gos-1', realmId: 'realm-2' }).run();
+
+    const otherOrganization = await PATCH(gosRequest('PATCH', { gosId: 'gos-other', name: 'Renamed' }), context);
+    expect(otherOrganization.status).toBe(404);
+    await expect(otherOrganization.json()).resolves.toEqual({ error: 'GOS not found' });
+
+    const otherGameRealm = await PATCH(gosRequest('PATCH', { gosId: 'gos-1', realmIds: ['realm-other'] }), context);
+    expect(otherGameRealm.status).toBe(400);
+    await expect(otherGameRealm.json()).resolves.toEqual({ error: 'One or more realms do not belong to this game' });
+
+    const all = await GET(new Request(`${gosUrl}?all=true`), context);
+    expect(all.status).toBe(200);
+    const organizations = await all.json();
+    expect(organizations).toHaveLength(2);
+    expect(organizations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'gos-1', realmIds: ['realm-1', 'realm-2'] }),
+      expect.objectContaining({ id: 'gos-2', monopolyProduct: 'Silk' }),
+    ]));
   });
 });

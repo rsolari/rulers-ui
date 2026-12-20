@@ -2,13 +2,13 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { initializeDatabaseSchema } from '@/db/bootstrap';
+import { migrateDatabase } from '@/db/migrate';
 import * as schema from '@/db/schema';
 import { createQuickCombatService } from './quick-combat-service';
 
 function createTestDatabase() {
   const sqlite = new Database(':memory:');
-  initializeDatabaseSchema(sqlite);
+  migrateDatabase(sqlite);
   return {
     sqlite,
     db: drizzle(sqlite, { schema }),
@@ -44,7 +44,6 @@ describe('createQuickCombatService.resolveArmyQuickCombat', () => {
         gameId: 'game-1',
         name: 'Bastion',
         governmentType: 'Monarch',
-        immortalsTroopId: 'troop-b-1',
       },
     ]).run();
 
@@ -88,6 +87,12 @@ describe('createQuickCombatService.resolveArmyQuickCombat', () => {
         armyId: 'army-b',
       },
     ]).run();
+
+    db.update(schema.realms)
+      .set({ immortalsTroopId: 'troop-b-1' })
+      .where(eq(schema.realms.id, 'realm-b'))
+      .run();
+
 
     const result = service.resolveArmyQuickCombat('game-1', {
       attackerArmyId: 'army-a',

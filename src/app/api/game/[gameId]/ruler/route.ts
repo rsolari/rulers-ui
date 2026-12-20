@@ -1,14 +1,38 @@
 import { NextResponse } from 'next/server';
 import { and, eq } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
+import { z } from 'zod';
 import { db } from '@/db';
 import { nobleFamilies, nobles, realms } from '@/db/schema';
-import { apiErrorResponse } from '@/lib/api-errors';
-import { requireInitState, requireRealmOwner, resolveSessionFromCookies } from '@/lib/auth';
+import {
+  requireInitState,
+  requireOwnedRealmAccess,
+  requireRealmOwner,
+  resolveSessionFromCookies,
+} from '@/lib/auth';
 import { recomputeGameInitState } from '@/lib/game-init-state';
 import { appointRuler } from '@/lib/game-logic/governance';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 
-async function getRulerByRealmId(realmId: string) {
+const createRulerSchema = z.object({
+  realmId: z.string().trim().min(1).optional(),
+  name: z.string().trim().min(1, 'name, gender, age, and personality are required'),
+  gender: z.enum(['Male', 'Female']),
+  age: z.enum(['Infant', 'Adolescent', 'Adult', 'Elderly']),
+  personality: z.string().trim().min(1, 'name, gender, age, and personality are required'),
+  familyId: z.string().nullable().optional(),
+  newFamilyName: z.string().nullable().optional(),
+  race: z.string().nullable().optional(),
+  backstory: z.string().nullable().optional(),
+  belief: z.string().nullable().optional(),
+  valuedObject: z.string().nullable().optional(),
+  valuedPerson: z.string().nullable().optional(),
+  greatestDesire: z.string().nullable().optional(),
+  reasonSkill: z.number().int().optional(),
+  cunningSkill: z.number().int().optional(),
+});
+
+async function getRulerByRealmId(gameId: string, realmId: string) {
   return db.select({
     id: nobles.id,
     familyId: nobles.familyId,
@@ -30,20 +54,29 @@ async function getRulerByRealmId(realmId: string) {
     .from(nobles)
     .innerJoin(nobleFamilies, eq(nobles.familyId, nobleFamilies.id))
     .innerJoin(realms, eq(realms.rulerNobleId, nobles.id))
-    .where(eq(realms.id, realmId))
+    .where(and(eq(realms.id, realmId), eq(realms.gameId, gameId)))
     .get();
 }
 
-export async function GET(request: Request) {
-  const url = new URL(request.url);
-  const realmId = url.searchParams.get('realmId');
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ gameId: string }> },
+) {
+  try {
+    const { gameId } = await params;
+    const url = new URL(request.url);
+    const requestedRealmId = url.searchParams.get('realmId');
 
-  if (!realmId) {
-    return NextResponse.json({ error: 'realmId required' }, { status: 400 });
+    if (!requestedRealmId) {
+      return NextResponse.json({ error: 'realmId required' }, { status: 400 });
+    }
+
+    const { realmId } = await requireOwnedRealmAccess(gameId, requestedRealmId);
+    const ruler = await getRulerByRealmId(gameId, realmId);
+    return NextResponse.json(ruler ?? null);
+  } catch (error) {
+    return handleApiError(error);
   }
-
-  const ruler = await getRulerByRealmId(realmId);
-  return NextResponse.json(ruler ?? null);
 }
 
 export async function POST(
@@ -52,17 +85,12 @@ export async function POST(
 ) {
   try {
     const { gameId } = await params;
-    const body = await request.json();
+    const body = await parseJsonBody(request, createRulerSchema);
 
-    if (!body.name || !body.gender || !body.age || !body.personality) {
-      return NextResponse.json(
-        { error: 'name, gender, age, and personality are required' },
-        { status: 400 },
-      );
-    }
-
-    const hasExistingFamily = typeof body.familyId === 'string' && body.familyId.length > 0;
-    const hasNewFamily = typeof body.newFamilyName === 'string' && body.newFamilyName.trim().length > 0;
+    const trimmedFamilyId = typeof body.familyId === 'string' ? body.familyId.trim() : '';
+    const trimmedNewFamilyName = typeof body.newFamilyName === 'string' ? body.newFamilyName.trim() : '';
+    const hasExistingFamily = trimmedFamilyId.length > 0;
+    const hasNewFamily = trimmedNewFamilyName.length > 0;
 
     if (hasExistingFamily === hasNewFamily) {
       return NextResponse.json(
@@ -86,19 +114,19 @@ export async function POST(
     const created = db.transaction((tx) => {
       const existingRuler = tx.select({ rulerNobleId: realms.rulerNobleId })
         .from(realms)
-        .where(eq(realms.id, effectiveRealmId))
+        .where(and(eq(realms.id, effectiveRealmId), eq(realms.gameId, gameId)))
         .get();
 
       if (existingRuler?.rulerNobleId) {
         return { error: 'Realm already has a ruler', status: 409 as const };
       }
 
-      let familyId = body.familyId as string | undefined;
+      let familyId: string | undefined = hasExistingFamily ? trimmedFamilyId : undefined;
       let familyName = '';
 
       if (hasNewFamily) {
         familyId = uuid();
-        familyName = body.newFamilyName.trim();
+        familyName = trimmedNewFamilyName;
 
         tx.insert(nobleFamilies).values({
           id: familyId,
@@ -196,10 +224,6 @@ export async function POST(
     await recomputeGameInitState(gameId);
     return NextResponse.json(created, { status: created.status });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-
-    const message = error instanceof Error ? error.message : 'Failed to create ruler';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return handleApiError(error);
   }
 }

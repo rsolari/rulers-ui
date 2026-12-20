@@ -122,11 +122,10 @@ export async function POST(
         rulerNobleId: null,
         heirNobleId: null,
         actingRulerNobleId: null,
-        traditions: JSON.stringify(body.traditions || []),
+        traditions: body.traditions || [],
         isNPC: false,
         treasury: startingTreasury,
         taxType: 'Tribute',
-        turmoilSources: '[]',
         color,
       }).run();
 

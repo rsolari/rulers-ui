@@ -15,12 +15,12 @@ import { useRole } from '@/hooks/use-role';
 import { TRADITION_DEFS } from '@/lib/game-logic/constants';
 import { buildGameTerritoryMapData } from '@/lib/maps/territory-map';
 import type { EconomyProjectionDto } from '@/lib/economy-dto';
-import { parseTechnicalKnowledge } from '@/lib/technical-knowledge';
 import type { TaxType } from '@/types/game';
 import { TurmoilSummaryCard } from '@/components/turmoil/turmoil-summary-card';
 import { PlayerTurnReportPanel } from '@/components/turn-actions/player-turn-report-panel';
-import type { GovernmentType, PlayerSetupState, TechnicalKnowledgeKey, Tradition } from '@/types/game';
+import type { GameInitState, GovernmentType, PlayerSetupState, TechnicalKnowledgeKey, Tradition } from '@/types/game';
 import type { PlayerSetupChecklist } from '@/lib/game-init-state';
+import { GAME_STATUS_LABELS } from '../game-status-labels';
 
 const GOVERNMENT_OPTIONS = [
   { value: 'Monarch', label: 'Monarch' },
@@ -43,8 +43,7 @@ interface Game {
   currentYear: number;
   currentSeason: string;
   turnPhase: string;
-  gamePhase: string;
-  initState: string;
+  initState: GameInitState;
 }
 
 interface Realm {
@@ -53,7 +52,7 @@ interface Realm {
   governmentType: string;
   treasury: number;
   taxType: string;
-  traditions: string;
+  traditions: Tradition[];
   technicalKnowledge: TechnicalKnowledgeKey[];
   projectedTurmoil?: number | null;
   buildingTurmoilReduction?: number | null;
@@ -62,9 +61,6 @@ interface Realm {
   capitalSettlementId?: string | null;
 }
 
-interface RealmResponse extends Omit<Realm, 'technicalKnowledge'> {
-  technicalKnowledge: string;
-}
 
 interface Territory {
   id: string;
@@ -155,10 +151,7 @@ export default function RealmDashboard() {
       ]);
 
       const gameData = await gameResponse.json();
-      const realmList: Realm[] = (await realmsResponse.json() as RealmResponse[]).map((entry) => ({
-        ...entry,
-        technicalKnowledge: parseTechnicalKnowledge(entry.technicalKnowledge),
-      }));
+      const realmList: Realm[] = await realmsResponse.json();
       const realmData = realmList.find((entry) => entry.id === realmId) || null;
       const allTerritories: Territory[] = await territoriesResponse.json();
       const settlementsList = await settlementsResponse.json();
@@ -182,7 +175,7 @@ export default function RealmDashboard() {
         setForm({
           name: realmData.name,
           governmentType: realmData.governmentType as GovernmentType,
-          traditions: JSON.parse(realmData.traditions || '[]'),
+          traditions: realmData.traditions,
         });
       }
     }
@@ -247,7 +240,7 @@ export default function RealmDashboard() {
       ...current,
       name: form.name,
       governmentType: form.governmentType,
-      traditions: JSON.stringify(form.traditions),
+      traditions: form.traditions,
     } : current);
     setSaving(false);
   }
@@ -306,7 +299,7 @@ export default function RealmDashboard() {
           <p className="text-ink-300">{game.name}</p>
         </div>
         <div className="flex items-center gap-3">
-          <Badge variant="gold">{game.gamePhase}</Badge>
+          <Badge variant="gold">{GAME_STATUS_LABELS[game.initState]}</Badge>
           <Badge>Year {game.currentYear}, {game.currentSeason}</Badge>
           <Badge>{game.turnPhase}</Badge>
           <Link href={`/game/${gameId}/map`}>
@@ -679,7 +672,7 @@ export default function RealmDashboard() {
         </Link>
       </div>
 
-      {realmId && game.gamePhase === 'Active' ? (
+      {realmId && game.initState === 'active' ? (
         <div className="mt-6">
           <PlayerTurnReportPanel gameId={gameId} realmId={realmId} compact />
         </div>

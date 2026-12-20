@@ -1,14 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const authMocks = vi.hoisted(() => ({
-  requireOwnedRealmAccess: vi.fn(),
-  isAuthError: vi.fn((error: unknown) => (
-    typeof error === 'object' &&
-    error !== null &&
-    'status' in error &&
-    !('code' in error)
-  )),
-}));
+const authMocks = vi.hoisted(() => {
+  class AuthError extends Error {
+    status: number;
+    constructor(message: string, status = 403) {
+      super(message);
+      this.name = 'AuthError';
+      this.status = status;
+    }
+  }
+  return {
+    AuthError,
+    requireGM: vi.fn(),
+    requireOwnedRealmAccess: vi.fn(),
+    isAuthError: vi.fn((error: unknown) => (
+      error instanceof AuthError || (
+        typeof error === 'object' &&
+        error !== null &&
+        'status' in error &&
+        !('code' in error)
+      )
+    )),
+  };
+});
 
 const actionMocks = vi.hoisted(() => ({
   createTroopRecruitment: vi.fn(),
@@ -117,5 +131,45 @@ describe('POST /api/game/[gameId]/troops', () => {
       details: { troopType: 'Shieldbearers' },
     });
     expect(recomputeGameInitStateMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects non-GM callers passing gmOverride or instant with 403', async () => {
+    authMocks.requireOwnedRealmAccess.mockResolvedValue({
+      realm: { id: 'realm-player' },
+      realmId: 'realm-player',
+      session: { gameId: 'game-1', role: 'player', realmId: 'realm-player' },
+    });
+
+    const gmOverrideResponse = await POST(new Request('http://localhost/api/game/game-1/troops', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        realmId: 'realm-player',
+        type: 'Spearmen',
+        recruitmentSettlementId: 'settlement-1',
+        gmOverride: true,
+      }),
+    }), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+
+    expect(gmOverrideResponse.status).toBe(403);
+    expect(actionMocks.createTroopRecruitment).not.toHaveBeenCalled();
+
+    const instantResponse = await POST(new Request('http://localhost/api/game/game-1/troops', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        realmId: 'realm-player',
+        type: 'Spearmen',
+        recruitmentSettlementId: 'settlement-1',
+        instant: true,
+      }),
+    }), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+
+    expect(instantResponse.status).toBe(403);
+    expect(actionMocks.createTroopRecruitment).not.toHaveBeenCalled();
   });
 });

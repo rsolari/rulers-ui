@@ -19,9 +19,15 @@ const dbMocks = vi.hoisted(() => {
   };
 });
 
+const authMocks = vi.hoisted(() => ({
+  requireGameParticipant: vi.fn(),
+  isAuthError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'status' in error),
+}));
+
 vi.mock('@/db', () => ({
   db: dbMocks.db,
 }));
+vi.mock('@/lib/auth', () => authMocks);
 
 import { GET } from './route';
 
@@ -30,6 +36,25 @@ describe('GET /api/game/[gameId]/map', () => {
     vi.clearAllMocks();
     dbMocks.listQueue.length = 0;
     dbMocks.getQueue.length = 0;
+    authMocks.requireGameParticipant.mockResolvedValue({
+      game: { id: 'game-1' },
+      isGm: false,
+      realmId: 'realm-1',
+    });
+  });
+
+  it('rejects non-participants with 403', async () => {
+    authMocks.requireGameParticipant.mockRejectedValue({
+      message: 'Game membership required',
+      status: 403,
+    });
+
+    const response = await GET(new Request('http://localhost/api/game/game-1/map'), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: 'Game membership required' });
   });
 
   it('returns an empty payload when the game has no imported map', async () => {
@@ -55,7 +80,7 @@ describe('GET /api/game/[gameId]/map', () => {
       [{ id: 'territory-1', gameId: 'game-1', name: 'Northreach', realmId: 'realm-1' }],
       [{ id: 'realm-1', gameId: 'game-1', name: 'Aurelian March' }],
       [{ id: 'landmark-1', gameId: 'game-1', hexId: 'hex-1', name: 'Old Tower', kind: 'ruin', description: null }],
-      [{ id: 'feature-1', hexId: 'hex-1', featureType: 'river', name: 'Kingsrun', metadata: null }],
+      [{ id: 'feature-1', hexId: 'hex-1', featureType: 'river', name: 'Kingsrun', metadata: '{bad-json' }],
       [{ id: 'settlement-1', territoryId: 'territory-1', hexId: 'hex-1', realmId: 'realm-1', name: 'Stoneford', size: 'Town' }],
       [{ id: 'army-1', realmId: 'realm-1', name: 'First Banner', locationHexId: 'hex-1' }],
       [{ id: 'fleet-1', realmId: 'realm-1', name: 'Blue Squadron', locationHexId: 'hex-1' }],

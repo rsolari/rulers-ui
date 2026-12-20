@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { initializeDatabaseSchema } from '@/db/bootstrap';
+import { migrateDatabase } from '@/db/migrate';
 import * as schema from '@/db/schema';
 import {
   createBuilding,
@@ -21,7 +21,7 @@ import type { BuildingType, GOSType, ResourceType } from '@/types/game';
 
 function createTestDatabase() {
   const sqlite = new Database(':memory:');
-  initializeDatabaseSchema(sqlite);
+  migrateDatabase(sqlite);
   return {
     sqlite,
     db: drizzle(sqlite, { schema }),
@@ -551,7 +551,7 @@ describe('createBuilding', () => {
       governmentType: 'Monarch',
       treasury,
       taxType: 'Tribute',
-      turmoilSources: '[]',
+      turmoilSources: [],
     }).run();
 
     db.insert(schema.territories).values({
@@ -729,7 +729,7 @@ describe('createTroopRecruitment', () => {
       governmentType: 'Monarch',
       treasury,
       taxType: 'Tribute',
-      turmoilSources: '[]',
+      turmoilSources: [],
     }).run();
 
     db.insert(schema.territories).values({
@@ -921,7 +921,7 @@ describe('createShipConstruction', () => {
       governmentType: 'Monarch',
       treasury,
       taxType: 'Tribute',
-      turmoilSources: '[]',
+      turmoilSources: [],
     }).run();
 
     db.insert(schema.territories).values({

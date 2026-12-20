@@ -53,6 +53,7 @@ interface GOSRealmMembership {
 
 interface GOS {
   id: string;
+  realmId: string;
   name: string;
   type: string;
   focus: string | null;
@@ -149,6 +150,7 @@ interface GOSAssets {
 }
 
 interface EditForm {
+  ownerRealmId: string;
   name: string;
   type: GOSType;
   focus: string;
@@ -261,6 +263,7 @@ export default function GOSPage() {
   function openEditDialog(gos: GOS) {
     setEditGosId(gos.id);
     setEditForm({
+      ownerRealmId: gos.realmId,
       name: gos.name,
       type: gos.type as GOSType,
       focus: gos.focus ?? '',
@@ -567,11 +570,12 @@ export default function GOSPage() {
                         <input
                           type="checkbox"
                           checked={editForm.realmIds.includes(realmOption.id)}
+                          disabled={realmOption.id === editForm.ownerRealmId}
                           onChange={() => toggleEditRealm(realmOption.id)}
                         />
                         <span>{realmOption.name}</span>
-                        {realmOption.id === realmId && (
-                          <Badge variant="green">Primary realm</Badge>
+                        {realmOption.id === editForm.ownerRealmId && (
+                          <Badge variant="green">Owning realm</Badge>
                         )}
                       </label>
                     ))}
@@ -585,7 +589,7 @@ export default function GOSPage() {
             <Button
               variant="accent"
               onClick={() => void saveEdit()}
-              disabled={saving || !editForm.name.trim() || editForm.realmIds.length === 0}
+              disabled={saving || !editForm.name.trim()}
             >
               {saving ? 'Saving...' : 'Save'}
             </Button>

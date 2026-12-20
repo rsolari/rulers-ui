@@ -511,7 +511,7 @@ export function assignGosLeader(
     throw new GovernanceError('Guild, order, or society not found', 404);
   }
 
-  const realm = requireRealm(database, input.gameId, gos.realmId);
+  const realm = requireRealm(database, input.gameId, gos.ownerRealmId);
   assertRealmNotFallen(realm);
 
   revokeTitles(database, {
@@ -526,7 +526,7 @@ export function assignGosLeader(
 
     createGovernanceEvent(database, {
       gameId: input.gameId,
-      realmId: gos.realmId,
+      realmId: gos.ownerRealmId,
       year: input.year,
       season: input.season,
       eventType: 'office_removed',
@@ -537,8 +537,8 @@ export function assignGosLeader(
     return null;
   }
 
-  const noble = requireRealmNoble(database, gos.realmId, input.nobleId);
-  assertNobleCanHoldExclusiveOffice(database, noble, gos.realmId, 'leadership', {
+  const noble = requireRealmNoble(database, gos.ownerRealmId, input.nobleId);
+  assertNobleCanHoldExclusiveOffice(database, noble, gos.ownerRealmId, 'leadership', {
     gosId: gos.id,
   });
 
@@ -546,7 +546,7 @@ export function assignGosLeader(
 
   grantTitle(database, {
     gameId: input.gameId,
-    realmId: gos.realmId,
+    realmId: gos.ownerRealmId,
     nobleId: noble.id,
     type: 'gos_leader',
     label: `${gos.name} Leader`,
@@ -558,7 +558,7 @@ export function assignGosLeader(
 
   createGovernanceEvent(database, {
     gameId: input.gameId,
-    realmId: gos.realmId,
+    realmId: gos.ownerRealmId,
     year: input.year,
     season: input.season,
     eventType: 'office_assigned',

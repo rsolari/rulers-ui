@@ -2,13 +2,13 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { initializeDatabaseSchema } from '@/db/bootstrap';
+import { migrateDatabase } from '@/db/migrate';
 import * as schema from '@/db/schema';
 import { createTurnActionService, TurnActionError } from '@/lib/turn-action-service';
 
 function createTestDatabase() {
   const sqlite = new Database(':memory:');
-  initializeDatabaseSchema(sqlite);
+  migrateDatabase(sqlite);
   return {
     sqlite,
     db: drizzle(sqlite, { schema }),

@@ -3,9 +3,8 @@ import { db as defaultDb, type DB, type DatabaseExecutor } from '@/db';
 import { armies, buildings, realms, settlements, siegeUnits, territories, troops } from '@/db/schema';
 import { resolveQuickCombat, type QuickCombatResolution, type QuickCombatSideInput, type QuickCombatUnit } from '@/lib/game-logic/combat';
 import { TROOP_DEFS, type CombatBonusTarget } from '@/lib/game-logic/constants';
-import { parseJson } from '@/lib/json';
-import type { ArmourType, BuildingType, SiegeUnitType, Tradition, TroopType } from '@/types/game';
 
+import type { ArmourType, BuildingType, SiegeUnitType, TroopType } from '@/types/game';
 
 const SETTLEMENT_DEFENCE_BY_SIZE = {
   Village: 0,
@@ -280,7 +279,7 @@ export function createQuickCombatService(
           ...attackerTroops.map((troop) => toQuickCombatTroopUnit(troop, attackerArmy.immortalsTroopId)),
           ...attackerSiegeUnits.map(toQuickCombatSiegeUnit),
         ],
-        traditions: parseJson<Tradition[]>(attackerArmy.traditions, []),
+        traditions: attackerArmy.traditions,
       };
 
       const defenderSide: QuickCombatSideInput = {
@@ -291,7 +290,7 @@ export function createQuickCombatService(
           )),
           ...defenderSiegeUnits.map(toQuickCombatSiegeUnit),
         ],
-        traditions: parseJson<Tradition[]>(defenderArmy?.traditions ?? defenderRealm?.traditions, []),
+        traditions: defenderArmy?.traditions ?? defenderRealm?.traditions,
         settlementDefenceBonus: defenderSettlement
           ? getSettlementDefenceBonus(defenderSettlement, defenderBuildingTypes)
           : 0,

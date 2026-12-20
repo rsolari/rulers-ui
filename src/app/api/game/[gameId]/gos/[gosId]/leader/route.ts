@@ -19,7 +19,7 @@ export async function POST(
       return NextResponse.json({ error: 'Guild, order, or society not found' }, { status: 404 });
     }
 
-    await requireOwnedRealmAccess(gameId, gos.realmId);
+    await requireOwnedRealmAccess(gameId, gos.ownerRealmId);
 
     const game = await requireGame(gameId);
     const leaderId = db.transaction((tx) => assignGosLeader(tx, {

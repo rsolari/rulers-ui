@@ -7,12 +7,13 @@ import { useRole } from '@/hooks/use-role';
 export default function ReportPage() {
   const params = useParams();
   const gameId = params.gameId as string;
-  const { realmId, gamePhase } = useRole();
+  const { realmId, initState } = useRole();
+  const isActive = initState === 'active';
 
-  if (!realmId || gamePhase !== 'Active') {
+  if (!realmId || !isActive) {
     return (
       <main className="min-h-screen flex items-center justify-center">
-        <p className="font-heading text-ink-300">{gamePhase !== 'Active' ? 'Turn actions are available once the game is active.' : 'Loading report...'}</p>
+        <p className="font-heading text-ink-300">{isActive ? 'Loading report...' : 'Turn actions are available once the game is active.'}</p>
       </main>
     );
   }

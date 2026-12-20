@@ -22,23 +22,14 @@ describe('generateGameCode', () => {
   });
 
   it('excludes ambiguous characters (I, O, 0, 1)', () => {
-    // Mock Math.random to produce boundary values that would map to each char position
-    const safeChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    // Verify the charset itself excludes I, O, 0, 1
-    expect(safeChars).not.toContain('I');
-    expect(safeChars).not.toContain('O');
-    expect(safeChars).not.toContain('0');
-    expect(safeChars).not.toContain('1');
+    for (let i = 0; i < 100; i++) {
+      const code = generateGameCode();
+      expect(code).not.toMatch(/[IO01]/);
+    }
   });
 
-  it('produces deterministic output with mocked Math.random', () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0); // Always picks index 0 → 'A'
-    expect(generateGameCode()).toBe('AAAAAA');
-  });
-
-  it('picks last character when Math.random is near 1', () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.999);
-    // floor(0.999 * 32) = 31 → '9' (last char in safeChars)
-    expect(generateGameCode()).toBe('999999');
+  it('generates distinct codes across repeated calls', () => {
+    const codes = new Set(Array.from({ length: 20 }, () => generateGameCode()));
+    expect(codes.size).toBeGreaterThan(1);
   });
 });

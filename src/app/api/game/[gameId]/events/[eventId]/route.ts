@@ -1,9 +1,9 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { and, eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
-import { db } from '@/db';
+import { writeTransaction } from '@/db';
 import { realms, turnEvents } from '@/db/schema';
 import { requireGM } from '@/lib/auth';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { parseJson } from '@/lib/json';
 import type { Season, TurnEventStatus, TurmoilSource } from '@/types/game';
 
@@ -54,95 +54,103 @@ export async function PATCH(
     const { gameId, eventId } = await params;
     await requireGM(gameId);
 
-    const event = await db.select().from(turnEvents).where(and(
-      eq(turnEvents.id, eventId),
-      eq(turnEvents.gameId, gameId),
-    )).get();
+    const body = await parseJsonBody<Record<string, unknown>>(request);
 
-    if (!event) {
+    const updated = writeTransaction((tx) => {
+      const event = tx.select().from(turnEvents).where(and(
+        eq(turnEvents.id, eventId),
+        eq(turnEvents.gameId, gameId),
+      )).get();
+
+      if (!event) {
+        return null;
+      }
+
+      const payload = parseJson<Record<string, unknown>>(event.payload, {});
+      const updates: Record<string, unknown> = {};
+
+      if (body.title !== undefined) {
+        updates.title = body.title;
+      }
+
+      if (body.description !== undefined) {
+        updates.description = body.description;
+      }
+
+      if (body.resolution !== undefined) {
+        updates.resolution = body.resolution;
+      }
+
+      if (body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload)) {
+        Object.assign(payload, body.payload);
+      }
+
+      if (body.selectedSettlementId !== undefined) {
+        payload.selectedSettlementId = body.selectedSettlementId;
+      }
+
+      if (body.gmNotes !== undefined) {
+        payload.gmNotes = body.gmNotes;
+      }
+
+      const manualSources = normalizeManualTurmoilSources(
+        body.manualTurmoilSources,
+        eventId,
+        event.year,
+        event.season as Season,
+      );
+
+      if (manualSources.length > 0) {
+        payload.manualSources = [
+          ...((payload.manualSources as TurmoilSource[] | undefined) ?? []),
+          ...manualSources,
+        ];
+
+        if (event.realmId) {
+          const realm = tx.select().from(realms).where(eq(realms.id, event.realmId)).get();
+          if (realm) {
+            tx.update(realms)
+              .set({ turmoilSources: [...realm.turmoilSources, ...manualSources] })
+              .where(eq(realms.id, realm.id))
+              .run();
+          }
+        }
+      }
+
+      if (body.status !== undefined) {
+        updates.status = body.status as TurnEventStatus;
+        if (body.status === 'resolved' || body.status === 'dismissed') {
+          updates.resolvedAt = new Date();
+          updates.resolvedBy = 'gm';
+        } else {
+          updates.resolvedAt = null;
+          updates.resolvedBy = null;
+        }
+      }
+
+      updates.payload = JSON.stringify(payload);
+
+      tx.update(turnEvents)
+        .set(updates)
+        .where(and(
+          eq(turnEvents.id, eventId),
+          eq(turnEvents.gameId, gameId),
+        ))
+        .run();
+
+      return {
+        ...event,
+        ...updates,
+        payload,
+      };
+    });
+
+    if (!updated) {
       return NextResponse.json({ error: 'Event not found' }, { status: 404 });
     }
 
-    const body = await request.json();
-    const payload = parseJson<Record<string, unknown>>(event.payload, {});
-    const updates: Record<string, unknown> = {};
-
-    if (body.title !== undefined) {
-      updates.title = body.title;
-    }
-
-    if (body.description !== undefined) {
-      updates.description = body.description;
-    }
-
-    if (body.resolution !== undefined) {
-      updates.resolution = body.resolution;
-    }
-
-    if (body.payload && typeof body.payload === 'object') {
-      Object.assign(payload, body.payload);
-    }
-
-    if (body.selectedSettlementId !== undefined) {
-      payload.selectedSettlementId = body.selectedSettlementId;
-    }
-
-    if (body.gmNotes !== undefined) {
-      payload.gmNotes = body.gmNotes;
-    }
-
-    const manualSources = normalizeManualTurmoilSources(
-      body.manualTurmoilSources,
-      eventId,
-      event.year,
-      event.season as Season,
-    );
-
-    if (manualSources.length > 0) {
-      payload.manualSources = [
-        ...((payload.manualSources as TurmoilSource[] | undefined) ?? []),
-        ...manualSources,
-      ];
-
-      if (event.realmId) {
-        const realm = await db.select().from(realms).where(eq(realms.id, event.realmId)).get();
-        if (realm) {
-          const storedSources = parseJson<TurmoilSource[]>(realm.turmoilSources, []);
-          await db.update(realms)
-            .set({ turmoilSources: JSON.stringify([...storedSources, ...manualSources]) })
-            .where(eq(realms.id, realm.id));
-        }
-      }
-    }
-
-    if (body.status !== undefined) {
-      updates.status = body.status as TurnEventStatus;
-      if (body.status === 'resolved' || body.status === 'dismissed') {
-        updates.resolvedAt = new Date();
-        updates.resolvedBy = 'gm';
-      } else {
-        updates.resolvedAt = null;
-        updates.resolvedBy = null;
-      }
-    }
-
-    updates.payload = JSON.stringify(payload);
-
-    await db.update(turnEvents)
-      .set(updates)
-      .where(and(
-        eq(turnEvents.id, eventId),
-        eq(turnEvents.gameId, gameId),
-      ));
-
-    return NextResponse.json({
-      ...event,
-      ...updates,
-      payload,
-    });
+    return NextResponse.json(updated);
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

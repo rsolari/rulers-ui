@@ -68,6 +68,7 @@ vi.mock('uuid', () => ({ v4: uuidMock }));
 
 const authMocks = vi.hoisted(() => ({
   resolveSessionFromCookies: vi.fn(),
+  requireOwnedRealmAccess: vi.fn(),
   requireRealmOwner: vi.fn(),
   requireInitState: vi.fn(),
   isAuthError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'status' in error),
@@ -85,9 +86,15 @@ import { GET, POST } from './route';
 describe('GET /api/game/[gameId]/ruler', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    authMocks.requireOwnedRealmAccess.mockReset();
   });
 
   it('returns the ruler for a realm with family name', async () => {
+    authMocks.requireOwnedRealmAccess.mockResolvedValue({
+      realm: { id: 'realm-1' },
+      realmId: 'realm-1',
+      session: { gameId: 'game-1', role: 'player', realmId: 'realm-1' },
+    });
     mocks.dbGet.mockReturnValue({
       id: 'ruler-1',
       familyId: 'family-1',
@@ -107,8 +114,12 @@ describe('GET /api/game/[gameId]/ruler', () => {
       governanceState: 'stable',
     });
 
-    const response = await GET(new Request('http://localhost/api/game/game-1/ruler?realmId=realm-1'));
+    const response = await GET(
+      new Request('http://localhost/api/game/game-1/ruler?realmId=realm-1'),
+      { params: Promise.resolve({ gameId: 'game-1' }) },
+    );
 
+    expect(authMocks.requireOwnedRealmAccess).toHaveBeenCalledWith('game-1', 'realm-1');
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
       id: 'ruler-1',
@@ -128,6 +139,20 @@ describe('GET /api/game/[gameId]/ruler', () => {
       familyName: 'Vale',
       governanceState: 'stable',
     });
+  });
+
+  it('returns 403 when a player tries to view another realm ruler', async () => {
+    authMocks.requireOwnedRealmAccess.mockRejectedValue(
+      Object.assign(new Error('Realm ownership required'), { status: 403 }),
+    );
+
+    const response = await GET(
+      new Request('http://localhost/api/game/game-1/ruler?realmId=realm-other'),
+      { params: Promise.resolve({ gameId: 'game-1' }) },
+    );
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: 'Realm ownership required' });
   });
 });
 

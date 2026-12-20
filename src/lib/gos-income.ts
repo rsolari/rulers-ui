@@ -3,7 +3,7 @@ import type { DatabaseExecutor } from '@/db';
 import {
   buildings,
   guildsOrdersSocieties,
-  gosRealms,
+  gosRealmMemberships,
   industries,
   realms,
   resourceSites,
@@ -181,7 +181,7 @@ interface LoadedGameGuildData {
 function loadGameGuildData(database: DatabaseExecutor, gameId: string): LoadedGameGuildData {
   const gosRows = database.select({ gos: guildsOrdersSocieties })
     .from(guildsOrdersSocieties)
-    .innerJoin(realms, eq(realms.id, guildsOrdersSocieties.realmId))
+    .innerJoin(realms, eq(realms.id, guildsOrdersSocieties.ownerRealmId))
     .where(eq(realms.gameId, gameId))
     .all()
     .map((row) => row.gos);
@@ -273,16 +273,19 @@ function loadGameGuildData(database: DatabaseExecutor, gameId: string): LoadedGa
   });
 
   const gosRealmRows = gosRows.length > 0
-    ? database.select().from(gosRealms).where(inArray(gosRealms.gosId, gosRows.map((gos) => gos.id))).all()
+    ? database.select({ gosId: gosRealmMemberships.gosId, realmId: gosRealmMemberships.realmId })
+      .from(gosRealmMemberships)
+      .where(inArray(gosRealmMemberships.gosId, gosRows.map((gos) => gos.id)))
+      .all()
     : [];
   const gosRealmIdsById = new Map<string, Set<string>>();
-  for (const gos of gosRows) {
-    gosRealmIdsById.set(gos.id, new Set(gos.realmId ? [gos.realmId] : []));
-  }
   for (const row of gosRealmRows) {
-    const set = gosRealmIdsById.get(row.gosId) ?? new Set<string>();
-    set.add(row.realmId);
-    gosRealmIdsById.set(row.gosId, set);
+    const realmIds = gosRealmIdsById.get(row.gosId);
+    if (realmIds) {
+      realmIds.add(row.realmId);
+    } else {
+      gosRealmIdsById.set(row.gosId, new Set([row.realmId]));
+    }
   }
 
   const foodByRealm = computeFoodProducedByRealm({

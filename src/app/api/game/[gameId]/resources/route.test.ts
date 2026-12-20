@@ -1,7 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+class MockAuthError extends Error {
+  status: number;
+  constructor(message: string, status = 403) {
+    super(message);
+    this.status = status;
+  }
+}
+
 const authMocks = vi.hoisted(() => ({
   requireGM: vi.fn(),
+  requireGameParticipant: vi.fn(),
   isAuthError: vi.fn((error: unknown) => (
     typeof error === 'object' &&
     error !== null &&
@@ -10,24 +19,99 @@ const authMocks = vi.hoisted(() => ({
   )),
 }));
 
+const dbMocks = vi.hoisted(() => {
+  const listQueue: unknown[] = [];
+  const select = vi.fn(() => ({
+    from: vi.fn(() => ({
+      where: vi.fn(() => Promise.resolve(listQueue.shift() ?? [])),
+    })),
+  }));
+  return { select, listQueue };
+});
+
 const actionMocks = vi.hoisted(() => ({
   createResourceSite: vi.fn(),
   isRuleValidationError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'code' in error && 'status' in error),
 }));
 
-vi.mock('@/lib/auth', () => authMocks);
+vi.mock('@/lib/auth', () => ({
+  ...authMocks,
+  AuthError: MockAuthError,
+}));
 vi.mock('@/lib/rules-action-service', () => actionMocks);
 vi.mock('@/db', () => ({
   db: {
-    select: vi.fn(),
+    select: dbMocks.select,
   },
 }));
 
-import { POST } from './route';
+import { GET, POST } from './route';
+
+describe('GET /api/game/[gameId]/resources', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    dbMocks.listQueue.length = 0;
+  });
+
+  it('rejects non-GM requests for another realm', async () => {
+    authMocks.requireGameParticipant.mockResolvedValue({
+      game: { id: 'game-1' },
+      isGm: false,
+      realmId: 'realm-1',
+    });
+
+    const response = await GET(new Request('http://localhost/api/game/game-1/resources?realmId=realm-2'), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: 'Realm ownership required' });
+    expect(dbMocks.select).not.toHaveBeenCalled();
+  });
+
+  it('returns scoped resources for a player without explicit realmId', async () => {
+    authMocks.requireGameParticipant.mockResolvedValue({
+      game: { id: 'game-1' },
+      isGm: false,
+      realmId: 'realm-1',
+    });
+    dbMocks.listQueue.push(
+      [{ id: 'territory-1', gameId: 'game-1', realmId: 'realm-1' }],
+      [{ id: 'resource-1', territoryId: 'territory-1', resourceType: 'Gold', rarity: 'Luxury' }],
+    );
+
+    const response = await GET(new Request('http://localhost/api/game/game-1/resources'), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+
+    expect(authMocks.requireGameParticipant).toHaveBeenCalledWith('game-1');
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([
+      { id: 'resource-1', territoryId: 'territory-1', resourceType: 'Gold', rarity: 'Luxury' },
+    ]);
+  });
+
+  it('returns empty list for player without a realm', async () => {
+    authMocks.requireGameParticipant.mockResolvedValue({
+      game: { id: 'game-1' },
+      isGm: false,
+      realmId: null,
+    });
+
+    const response = await GET(new Request('http://localhost/api/game/game-1/resources'), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([]);
+    expect(dbMocks.select).not.toHaveBeenCalled();
+  });
+});
 
 describe('POST /api/game/[gameId]/resources', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    dbMocks.listQueue.length = 0;
   });
 
   it('delegates inserts to the shared resource validation service', async () => {

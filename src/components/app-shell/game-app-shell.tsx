@@ -77,7 +77,6 @@ export function GameAppShell({ gameId, children }: GameAppShellProps) {
       pathname,
       role: shell.session.role,
       initState: shell.game.initState,
-      gamePhase: shell.game.gamePhase,
       activeRealmId: shell.activeRealmId,
       isGmManagingRealm: shell.session.role === 'gm' && Boolean(shell.activeRealmId),
     });

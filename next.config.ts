@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   serverExternalPackages: ['better-sqlite3'],
+  outputFileTracingIncludes: { '/*': ['./src/db/migrations/**/*', './rules/*.md'] },
   turbopack: {},
   webpack: (config) => {
     config.watchOptions = {

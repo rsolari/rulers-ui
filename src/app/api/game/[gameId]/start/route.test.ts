@@ -119,7 +119,6 @@ describe('POST /api/game/[gameId]/start', () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
       gameId: 'game-1',
-      gamePhase: 'Active',
       initState: 'active',
     });
     expect(mocks.db.transaction).toHaveBeenCalledOnce();
@@ -128,7 +127,6 @@ describe('POST /api/game/[gameId]/start', () => {
       table: games,
       values: {
         initState: 'active',
-        gamePhase: 'Active',
       },
     }]);
   });

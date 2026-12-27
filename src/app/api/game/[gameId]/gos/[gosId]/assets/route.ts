@@ -32,7 +32,7 @@ export async function GET(
       return NextResponse.json({ error: 'GOS not found' }, { status: 404 });
     }
 
-    await requireOwnedRealmAccess(gameId, gos.realmId);
+    await requireOwnedRealmAccess(gameId, gos.ownerRealmId);
 
     const [
       ownedBuildings,

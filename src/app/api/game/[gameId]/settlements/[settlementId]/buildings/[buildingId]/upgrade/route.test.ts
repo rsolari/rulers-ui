@@ -19,13 +19,15 @@ const actionMocks = vi.hoisted(() => ({
 const dbMocks = vi.hoisted(() => {
   const get = vi.fn();
   const where = vi.fn(() => ({ get }));
-  const from = vi.fn(() => ({ where }));
+  const innerJoin = vi.fn(() => ({ where }));
+  const from = vi.fn(() => ({ where, innerJoin }));
   const select = vi.fn(() => ({ from }));
 
   return {
     db: { select },
     get,
     where,
+    innerJoin,
     from,
     select,
   };
@@ -44,10 +46,12 @@ describe('settlement building upgrade route', () => {
     vi.clearAllMocks();
     dbMocks.get.mockReset();
     dbMocks.where.mockReset();
+    dbMocks.innerJoin.mockReset();
     dbMocks.from.mockReset();
     dbMocks.select.mockReset();
     dbMocks.where.mockImplementation(() => ({ get: dbMocks.get }));
-    dbMocks.from.mockImplementation(() => ({ where: dbMocks.where }));
+    dbMocks.innerJoin.mockImplementation(() => ({ where: dbMocks.where }));
+    dbMocks.from.mockImplementation(() => ({ where: dbMocks.where, innerJoin: dbMocks.innerJoin }));
     dbMocks.select.mockImplementation(() => ({ from: dbMocks.from }));
     authMocks.requireOwnedRealmAccess.mockResolvedValue({
       realmId: 'realm-1',
@@ -142,5 +146,22 @@ describe('settlement building upgrade route', () => {
     }, {
       chargeTreasury: true,
     });
+  });
+
+  it('returns 400 when targetType is missing or malformed JSON is sent', async () => {
+    dbMocks.get
+      .mockResolvedValueOnce({ id: 'settlement-1', realmId: 'realm-1' })
+      .mockResolvedValueOnce({ id: 'building-1' });
+
+    const response = await POST(new Request('http://localhost/api/game/game-1/settlements/settlement-1/buildings/building-1/upgrade', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    }), {
+      params: Promise.resolve({ gameId: 'game-1', settlementId: 'settlement-1', buildingId: 'building-1' }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(actionMocks.upgradeBuilding).not.toHaveBeenCalled();
   });
 });

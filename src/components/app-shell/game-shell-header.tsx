@@ -6,6 +6,7 @@ import { StatusPill } from '@/components/ui/status-pill';
 import { GameContextSwitcher } from '@/components/app-shell/game-context-switcher';
 import { GamePrimaryAction } from '@/components/app-shell/game-primary-action';
 import { RulesHelpButton } from '@/components/help/rules-help-surface';
+import { GAME_STATUS_LABELS } from '@/lib/game-status-labels';
 import type { GameShellDto } from '@/types/shell';
 
 interface GameShellHeaderProps {
@@ -38,8 +39,7 @@ export function GameShellHeader({ shell, homeHref, pathname, onRefresh }: GameSh
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold text-ink-400">
             <span>{game.currentSeason} Y{game.currentYear}</span>
-            <span>{game.gamePhase}</span>
-            {game.initState !== 'active' && game.initState !== 'completed' && <span>{game.initState}</span>}
+            <span>{GAME_STATUS_LABELS[game.initState]}</span>
             <span>{contextLabel}</span>
           </div>
         </div>

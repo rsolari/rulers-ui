@@ -5,8 +5,6 @@ const fixtureGame = {
   id: 'game-1',
   name: 'Albion',
   gmCode: 'GM1234',
-  playerCode: 'PL1234',
-  gamePhase: 'RealmCreation',
   initState: 'ready_to_start',
   gmSetupState: 'ready',
   currentYear: 1,
@@ -92,7 +90,6 @@ describe('GET /api/game/[gameId]/shell', () => {
       role: null,
       gameId: null,
       realmId: null,
-      gamePhase: null,
       initState: null,
       gmSetupState: null,
       playerSetupState: null,
@@ -123,7 +120,7 @@ describe('GET /api/game/[gameId]/shell', () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
-      game: { id: 'game-1', name: 'Albion' },
+      game: { id: 'game-1', name: 'Albion', initState: 'ready_to_start' },
       session: { role: null, gameId: null },
       activeRealmId: null,
       currentRealm: null,
@@ -137,7 +134,6 @@ describe('GET /api/game/[gameId]/shell', () => {
       role: 'gm',
       gameId: 'game-1',
       realmId: null,
-      gamePhase: 'RealmCreation',
       initState: 'ready_to_start',
       gmSetupState: 'ready',
       playerSetupState: null,
@@ -170,7 +166,6 @@ describe('GET /api/game/[gameId]/shell', () => {
       role: 'player',
       gameId: 'game-1',
       realmId: 'realm-1',
-      gamePhase: 'RealmCreation',
       initState: 'ready_to_start',
       gmSetupState: 'ready',
       playerSetupState: 'ready',

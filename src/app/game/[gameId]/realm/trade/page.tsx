@@ -42,7 +42,7 @@ export default function TradePage() {
 
   const myRoutes = routes.filter(r => r.realm1Id === realmId || r.realm2Id === realmId);
   const myRealm = allRealms.find(r => r.id === realmId);
-  const hasMercantile = myRealm ? JSON.parse(myRealm.traditions || '[]').includes('Mercantile') : false;
+  const hasMercantile = myRealm !== undefined && 'traditions' in myRealm && myRealm.traditions.includes('Mercantile');
 
   function getRealmName(id: string) {
     return allRealms.find(r => r.id === id)?.name || 'Unknown';

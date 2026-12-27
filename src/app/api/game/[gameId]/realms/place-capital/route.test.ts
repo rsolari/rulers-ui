@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => {
   const select = vi.fn(() => ({ from: selectFrom }));
 
   const tx = {
+    select,
     insert: vi.fn((table: unknown) => ({
       values: (values: Record<string, unknown>) => ({
         run: () => {
@@ -82,9 +83,9 @@ describe('POST /api/game/[gameId]/realms/place-capital', () => {
       name: 'NPC Realm',
       isNPC: true,
       treasury: 0,
-      capitalSettlementId: null,
-      traditions: '[]',
+      traditions: [],
     });
+    mocks.queryGetByTable.set(settlements, null);
     mocks.queryGetByTable.set(territories, {
       id: 'territory-1',
       name: 'Westreach',
@@ -156,14 +157,25 @@ describe('POST /api/game/[gameId]/realms/place-capital', () => {
     });
   });
 
+  it('rejects placing a second capital in the same realm', async () => {
+    mocks.queryGetByTable.set(settlements, { id: 'existing-capital' });
+
+    const response = await POST(new Request('http://localhost/api/game/game-1/realms/place-capital', {
+      method: 'POST',
+      body: JSON.stringify({ realmId: 'realm-1', territoryId: 'territory-1', hexId: 'hex-2', capitalName: 'Highgate' }),
+    }), { params: Promise.resolve({ gameId: 'game-1' }) });
+
+    expect(response.status).toBe(409);
+    expect(mocks.operations).toEqual([]);
+  });
+
   it('preserves a manually entered npc treasury when placing the capital', async () => {
     mocks.queryGetByTable.set(realms, {
       id: 'realm-1',
       name: 'NPC Realm',
       isNPC: true,
       treasury: 500,
-      capitalSettlementId: null,
-      traditions: '[]',
+      traditions: [],
     });
 
     let uuidCounter = 0;

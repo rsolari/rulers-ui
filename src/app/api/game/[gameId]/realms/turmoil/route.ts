@@ -1,12 +1,28 @@
 import { and, eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
 import { v4 as uuid } from 'uuid';
-import { db } from '@/db';
+import { z } from 'zod';
+import { db, writeTransaction } from '@/db';
 import { games, realms } from '@/db/schema';
 import { requireGM } from '@/lib/auth';
-import { apiErrorResponse } from '@/lib/api-errors';
-import { parseJson } from '@/lib/json';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import type { Season, TurmoilSource } from '@/types/game';
+
+const createTurmoilSchema = z.object({
+  realmId: z.string().min(1, 'realmId and non-zero numeric amount required'),
+  description: z.string().optional(),
+  amount: z.number().finite().refine((val) => Math.trunc(val) !== 0, {
+    message: 'realmId and non-zero numeric amount required',
+  }),
+  durationType: z.enum(['permanent', 'seasonal']).optional().default('permanent'),
+  seasonsRemaining: z.number().finite().optional(),
+  notes: z.string().nullable().optional(),
+});
+
+const deleteTurmoilSchema = z.object({
+  realmId: z.string().min(1, 'realmId and sourceId required'),
+  sourceId: z.string().min(1, 'realmId and sourceId required'),
+});
 
 /**
  * POST: Add a GM manual turmoil source to a realm
@@ -20,31 +36,22 @@ export async function POST(
     const { gameId } = await params;
     await requireGM(gameId);
 
-    const body = await request.json();
-    const { realmId, description, amount, durationType, seasonsRemaining, notes } = body;
-
-    if (!realmId || typeof amount !== 'number' || !Number.isFinite(amount) || amount === 0) {
-      return NextResponse.json({ error: 'realmId and non-zero numeric amount required' }, { status: 400 });
-    }
+    const { realmId, description, amount, durationType, seasonsRemaining, notes } = await parseJsonBody(
+      request,
+      createTurmoilSchema,
+    );
 
     const game = await db.select().from(games).where(eq(games.id, gameId)).get();
     if (!game) {
       return NextResponse.json({ error: 'Game not found' }, { status: 404 });
     }
 
-    const realm = await db.select().from(realms)
-      .where(and(eq(realms.id, realmId), eq(realms.gameId, gameId)))
-      .get();
-    if (!realm) {
-      return NextResponse.json({ error: 'Realm not found' }, { status: 404 });
-    }
-
     const source: TurmoilSource = {
       id: `gm-manual:${uuid()}`,
       kind: 'gm_manual',
-      description: (description?.trim() as string) || 'GM adjustment',
+      description: description?.trim() || 'GM adjustment',
       amount: Math.trunc(amount),
-      durationType: durationType === 'seasonal' ? 'seasonal' : 'permanent',
+      durationType,
       seasonsRemaining: durationType === 'seasonal'
         ? Math.max(1, Math.trunc(seasonsRemaining ?? 1))
         : undefined,
@@ -54,18 +61,32 @@ export async function POST(
       notes: notes ?? null,
     };
 
-    const storedSources = parseJson<TurmoilSource[]>(realm.turmoilSources, []);
-    const updatedSources = [...storedSources, source];
+    const updatedSources = writeTransaction((tx) => {
+      const realm = tx.select().from(realms)
+        .where(and(eq(realms.id, realmId), eq(realms.gameId, gameId)))
+        .get();
+      if (!realm) {
+        return null;
+      }
 
-    await db.update(realms)
-      .set({ turmoilSources: JSON.stringify(updatedSources) })
-      .where(eq(realms.id, realmId));
+      const storedSources = realm.turmoilSources;
+      const nextSources = [...storedSources, source];
+
+      tx.update(realms)
+        .set({ turmoilSources: nextSources })
+        .where(and(eq(realms.id, realmId), eq(realms.gameId, gameId)))
+        .run();
+
+      return nextSources;
+    });
+
+    if (!updatedSources) {
+      return NextResponse.json({ error: 'Realm not found' }, { status: 404 });
+    }
 
     return NextResponse.json({ source, turmoilSources: updatedSources });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }
 
@@ -81,35 +102,41 @@ export async function DELETE(
     const { gameId } = await params;
     await requireGM(gameId);
 
-    const body = await request.json();
-    const { realmId, sourceId } = body;
+    const { realmId, sourceId } = await parseJsonBody(request, deleteTurmoilSchema);
 
-    if (!realmId || !sourceId) {
-      return NextResponse.json({ error: 'realmId and sourceId required' }, { status: 400 });
-    }
+    const result = writeTransaction((tx) => {
+      const realm = tx.select().from(realms)
+        .where(and(eq(realms.id, realmId), eq(realms.gameId, gameId)))
+        .get();
+      if (!realm) {
+        return { status: 'realm_not_found' as const };
+      }
 
-    const realm = await db.select().from(realms)
-      .where(and(eq(realms.id, realmId), eq(realms.gameId, gameId)))
-      .get();
-    if (!realm) {
+      const storedSources = realm.turmoilSources;
+      const updatedSources = storedSources.filter((s) => s.id !== sourceId);
+
+      if (updatedSources.length === storedSources.length) {
+        return { status: 'source_not_found' as const };
+      }
+
+      tx.update(realms)
+        .set({ turmoilSources: updatedSources })
+        .where(and(eq(realms.id, realmId), eq(realms.gameId, gameId)))
+        .run();
+
+      return { status: 'ok' as const, turmoilSources: updatedSources };
+    });
+
+    if (result.status === 'realm_not_found') {
       return NextResponse.json({ error: 'Realm not found' }, { status: 404 });
     }
 
-    const storedSources = parseJson<TurmoilSource[]>(realm.turmoilSources, []);
-    const updatedSources = storedSources.filter((s) => s.id !== sourceId);
-
-    if (updatedSources.length === storedSources.length) {
+    if (result.status === 'source_not_found') {
       return NextResponse.json({ error: 'Source not found' }, { status: 404 });
     }
 
-    await db.update(realms)
-      .set({ turmoilSources: JSON.stringify(updatedSources) })
-      .where(eq(realms.id, realmId));
-
-    return NextResponse.json({ removed: sourceId, turmoilSources: updatedSources });
+    return NextResponse.json({ removed: sourceId, turmoilSources: result.turmoilSources });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

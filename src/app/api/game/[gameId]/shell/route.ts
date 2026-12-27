@@ -85,7 +85,6 @@ export async function GET(
       role,
       gameId: role ? session.gameId : null,
       realmId: role ? session.realmId : null,
-      gamePhase: role ? session.gamePhase : null,
       initState: role ? session.initState : null,
       gmSetupState: role ? session.gmSetupState : null,
       playerSetupState: role ? session.playerSetupState : null,

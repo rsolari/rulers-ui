@@ -66,7 +66,9 @@ npm run test:coverage
 
 The app uses a local SQLite database at `data/rulers.db` by default. If `DATABASE_PATH` is set, that path wins. If a mounted `/data` directory exists, the app prefers `/data/rulers.db` automatically so Railway-style persistent volumes still work when the env var is missing.
 
-Fresh clones currently do not include checked-in migrations or a prebuilt database file. That means the UI can start with `npm run dev`, but game creation and other write flows need the SQLite schema from `src/db/schema.ts` to be applied before they will work end-to-end.
+On first database access, the app creates the SQLite file if needed and applies the checked-in Drizzle migrations. Use a fresh database with this baseline: files created by the old bootstrap are not upgraded. To keep an old local file untouched, set `DATABASE_PATH` to a new filename before starting the app.
+
+After editing `src/db/schema.ts`, run `npx drizzle-kit generate` and check in the generated migration and its metadata with the schema change.
 
 ## Current Product Shape
 

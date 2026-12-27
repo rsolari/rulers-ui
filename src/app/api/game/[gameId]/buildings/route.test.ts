@@ -20,6 +20,7 @@ const actionMocks = vi.hoisted(() => ({
 const dbMocks = vi.hoisted(() => ({
   select: vi.fn(),
   update: vi.fn(),
+  delete: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => authMocks);
@@ -28,10 +29,11 @@ vi.mock('@/db', () => ({
   db: {
     select: dbMocks.select,
     update: dbMocks.update,
+    delete: dbMocks.delete,
   },
 }));
 
-import { GET, PATCH, POST } from './route';
+import { DELETE, GET, PATCH, POST } from './route';
 
 function mockSelectWhereOnce(result: unknown) {
   const where = vi.fn().mockResolvedValue(result);
@@ -185,7 +187,7 @@ describe('PATCH /api/game/[gameId]/buildings', () => {
       settlementId: 'settlement-1',
       territoryId: 'territory-1',
     });
-    mockSelectGetOnce({ realmId: 'realm-1' });
+    mockSelectGetOnce({ realmId: 'realm-1', gameId: 'game-1' });
     mockSelectGetOnce({ gosId: 'gos-1' });
 
     const where = vi.fn();
@@ -225,5 +227,52 @@ describe('PATCH /api/game/[gameId]/buildings', () => {
     await expect(response.json()).resolves.toEqual({
       error: 'Player building edits may only assign G.O.S. ownership or allotment',
     });
+  });
+
+  it('rejects GM PATCH for a building belonging to another game with 404', async () => {
+    authMocks.resolveSessionFromCookies.mockResolvedValue({
+      gameId: 'game-1',
+      role: 'gm',
+      realmId: null,
+    });
+    authMocks.requireGM.mockResolvedValue({ id: 'game-1' });
+    mockSelectGetOnce({
+      id: 'building-other',
+      settlementId: 'settlement-other',
+      territoryId: null,
+    });
+    mockSelectGetOnce(undefined);
+
+    const response = await PATCH(new Request('http://localhost/api/game/game-1/buildings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ buildingId: 'building-other', isOperational: false }),
+    }), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(dbMocks.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects GM DELETE for a building belonging to another game with 404', async () => {
+    authMocks.requireGM.mockResolvedValue({ id: 'game-1' });
+    mockSelectGetOnce({
+      id: 'building-other',
+      settlementId: null,
+      territoryId: 'territory-other',
+    });
+    mockSelectGetOnce(undefined);
+
+    const response = await DELETE(new Request('http://localhost/api/game/game-1/buildings', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ buildingId: 'building-other' }),
+    }), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(dbMocks.delete).not.toHaveBeenCalled();
   });
 });

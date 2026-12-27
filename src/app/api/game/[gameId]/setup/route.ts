@@ -135,7 +135,7 @@ export async function POST(
             gameId,
             name: territory.owner?.realmName?.trim() || `${territory.name} NPC Realm`,
             governmentType: territory.owner?.governmentType || 'Monarch',
-            traditions: JSON.stringify(territory.owner?.traditions || []),
+            traditions: territory.owner?.traditions || [],
             isNPC: true,
             treasury: 0,
             taxType: 'Tribute',
@@ -144,7 +144,6 @@ export async function POST(
             foodBalance: 0,
             consecutiveFoodShortageSeasons: 0,
             consecutiveFoodRecoverySeasons: 0,
-            turmoilSources: '[]',
           }).run();
         }
       }
@@ -355,7 +354,6 @@ export async function POST(
         .set({
           initState: 'player_invites_open',
           gmSetupState: 'configuring',
-          gamePhase: 'RealmCreation',
           turnPhase: 'Submission',
         })
         .where(eq(games.id, gameId))

@@ -1,100 +1,49 @@
+import { z } from 'zod';
+import { resolveSessionFromCookies } from '@/lib/auth';
 import { buildSystemPrompt } from '@/lib/rules-chat';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const MODEL = 'google/gemini-2.5-flash';
 const MAX_TURNS = 40;
-const MAX_MESSAGE_CHARS = 4000;
-const MAX_TOTAL_CHARS = 24000;
-const MAX_LOGGED_PROVIDER_ERROR_CHARS = 2000;
+const MAX_TOTAL_CHARS = 24_000;
+const UPSTREAM_TIMEOUT_MS = 30_000;
 
-interface ChatMessage {
-  role: 'user' | 'assistant';
-  content: string;
-}
+const ChatMessageSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().trim().min(1).max(4000),
+});
 
-function normalizeMessages(value: unknown): ChatMessage[] | null {
-  if (!Array.isArray(value) || value.length === 0) {
-    return null;
-  }
-
-  const messages: ChatMessage[] = [];
-  let totalChars = 0;
-
-  for (const item of value.slice(-MAX_TURNS)) {
-    if (typeof item !== 'object' || item === null) {
-      return null;
-    }
-
-    const { role, content } = item as Partial<ChatMessage>;
-    if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string') {
-      return null;
-    }
-
-    const trimmed = content.trim();
-    if (!trimmed) {
-      continue;
-    }
-
-    if (trimmed.length > MAX_MESSAGE_CHARS) {
-      return null;
-    }
-
-    totalChars += trimmed.length;
-    if (totalChars > MAX_TOTAL_CHARS) {
-      return null;
-    }
-
-    messages.push({ role, content: trimmed });
-  }
-
-  return messages.length > 0 ? messages : null;
-}
-
-function enqueueOpenRouterLine(
-  line: string,
-  controller: ReadableStreamDefaultController<Uint8Array>,
-  encoder: TextEncoder,
-) {
-  if (!line.startsWith('data: ')) return false;
-  const data = line.slice(6).trim();
-  if (data === '[DONE]') return true;
-  if (!data) return false;
-
-  try {
-    const parsed = JSON.parse(data);
-    const text = parsed.choices?.[0]?.delta?.content;
-    if (typeof text === 'string' && text) {
-      controller.enqueue(encoder.encode(text));
-    }
-  } catch {
-    // Keep the stream alive if OpenRouter sends a malformed event.
-  }
-
-  return false;
-}
+const RulesChatRequestSchema = z.object({
+  messages: z.array(ChatMessageSchema).min(1).max(60).refine(
+    (messages) => messages.slice(-MAX_TURNS).reduce((total, message) => total + message.content.length, 0) <= MAX_TOTAL_CHARS,
+    'Conversation exceeds the rules advisor input limit',
+  ),
+});
 
 export async function POST(request: Request) {
+  const session = await resolveSessionFromCookies();
+  if (session.role !== 'gm' && session.role !== 'player') {
+    return Response.json({ error: 'Authentication required' }, { status: 401 });
+  }
+
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
-    console.error('[rules-chat] OPENROUTER_API_KEY is not configured');
     return Response.json({ error: 'OPENROUTER_API_KEY is not configured' }, { status: 500 });
   }
 
-  let body: unknown;
+  let rawBody: unknown;
   try {
-    body = await request.json();
+    rawBody = await request.json();
   } catch {
     return Response.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const messagesInput = typeof body === 'object' && body !== null
-    ? (body as { messages?: unknown }).messages
-    : undefined;
-  const messages = normalizeMessages(messagesInput);
-  if (!messages) {
-    return Response.json({ error: 'messages array is required' }, { status: 400 });
+  const parsed = RulesChatRequestSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return Response.json({ error: 'Invalid request body' }, { status: 400 });
   }
 
+  const trimmed = parsed.data.messages.slice(-MAX_TURNS);
   let systemPrompt: string;
   try {
     systemPrompt = buildSystemPrompt();
@@ -117,69 +66,57 @@ export async function POST(request: Request) {
         max_tokens: 1024,
         messages: [
           { role: 'system', content: systemPrompt },
-          ...messages,
+          ...trimmed,
         ],
       }),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
     });
   } catch (error) {
     console.error('[rules-chat] OpenRouter request failed', error);
     return Response.json({ error: 'Rules advisor provider is unavailable' }, { status: 502 });
   }
 
-  if (!openRouterResponse.ok) {
-    const providerError = await openRouterResponse.text().catch(() => '');
-    console.error('[rules-chat] OpenRouter returned non-OK response', {
-      status: openRouterResponse.status,
-      statusText: openRouterResponse.statusText,
-      body: providerError.slice(0, MAX_LOGGED_PROVIDER_ERROR_CHARS),
-    });
-    return Response.json(
-      { error: `Rules advisor provider returned ${openRouterResponse.status}` },
-      { status: 502 },
-    );
+  if (!openRouterResponse.ok || !openRouterResponse.body) {
+    console.error('[rules-chat] OpenRouter request failed', { status: openRouterResponse.status });
+    await openRouterResponse.body?.cancel();
+    return Response.json({ error: 'Rules advisor service error' }, { status: 502 });
   }
 
-  if (!openRouterResponse.body) {
-    console.error('[rules-chat] OpenRouter response did not include a body');
-    return Response.json({ error: 'No response body from OpenRouter' }, { status: 502 });
-  }
-
-  const reader = openRouterResponse.body.getReader();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
-  let buffered = '';
-  let closed = false;
+  let buffer = '';
 
-  const readable = new ReadableStream({
-    async pull(controller) {
-      const { done, value } = await reader.read();
-      if (done) {
-        const finalText = decoder.decode();
-        if (finalText) buffered += finalText;
-        if (buffered && !closed) {
-          closed = enqueueOpenRouterLine(buffered, controller, encoder);
-        }
-        controller.close();
-        return;
+  const processLine = (
+    rawLine: string,
+    controller: TransformStreamDefaultController<Uint8Array>,
+  ) => {
+    const line = rawLine.trimEnd();
+    if (!line.startsWith('data: ')) return;
+    const data = line.slice(6);
+    if (data === '[DONE]') return;
+
+    try {
+      const parsedChunk = JSON.parse(data);
+      const text = parsedChunk.choices?.[0]?.delta?.content;
+      if (typeof text === 'string' && text.length > 0) {
+        controller.enqueue(encoder.encode(text));
       }
+    } catch {
+      // skip malformed SSE chunks
+    }
+  };
 
-      buffered += decoder.decode(value, { stream: true });
-      const lines = buffered.split(/\r?\n/);
-      buffered = lines.pop() ?? '';
-
-      for (const line of lines) {
-        if (enqueueOpenRouterLine(line, controller, encoder)) {
-          closed = true;
-          void reader.cancel();
-          controller.close();
-          return;
-        }
-      }
+  const readable = openRouterResponse.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      buffer += decoder.decode(chunk, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) processLine(line, controller);
     },
-    cancel() {
-      void reader.cancel();
+    flush(controller) {
+      processLine(buffer + decoder.decode(), controller);
     },
-  });
+  }));
 
   return new Response(readable, {
     headers: {

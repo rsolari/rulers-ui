@@ -360,6 +360,6 @@ export function clearRealmOffices(
 
   database.update(guildsOrdersSocieties)
     .set({ leaderId: null })
-    .where(eq(guildsOrdersSocieties.realmId, realmId))
+    .where(eq(guildsOrdersSocieties.ownerRealmId, realmId))
     .run();
 }

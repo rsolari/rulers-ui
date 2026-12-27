@@ -5,6 +5,7 @@ import type { Ref } from 'react';
 import { Download, Map, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CountPill, StatusPill } from '@/components/ui/status-pill';
+import { GAME_STATUS_LABELS } from '@/lib/game-status-labels';
 import type { GameDto } from '@/types/api';
 
 interface GmCommandHeaderProps {
@@ -48,11 +49,10 @@ function GmCommandHeader({
           <p className="t-app-meta">GM Command Center</p>
         </div>
         <div className="flex min-w-0 flex-wrap items-center justify-start gap-2 md:justify-end">
-          {!isActive && <StatusPill tone="muted">Init: {game.initState}</StatusPill>}
           {!isActive && (
             <StatusPill tone={gmSetupReady ? 'success' : 'warning'}>GM Setup: {game.gmSetupState}</StatusPill>
           )}
-          <StatusPill tone="active">Phase: {game.gamePhase}</StatusPill>
+          <StatusPill tone="active">Status: {GAME_STATUS_LABELS[game.initState]}</StatusPill>
           <StatusPill tone="neutral">Year {game.currentYear}, {game.currentSeason}</StatusPill>
           <StatusPill tone="info">Turn: {game.turnPhase}</StatusPill>
         </div>

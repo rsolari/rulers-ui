@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, exists, inArray, isNull, notExists, or } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { db as defaultDb, type DB, type DatabaseExecutor } from '@/db';
 import {
@@ -263,22 +263,40 @@ export function createTurnEventService(database: DB = defaultDb) {
     return serializeEvent(row as TurnEventRow, audienceRealmIds);
   }
 
-  function getEventsForRealm(gameId: string, realmId: string, year?: number, season?: Season) {
-    const audienceRows = database
-      .select()
+  function getEventsForGame(gameId: string, filters: {
+    realmId?: string | null;
+    includeGlobal?: boolean;
+    year?: number;
+    season?: Season;
+  }) {
+    const { realmId, includeGlobal, year, season } = filters;
+    const eventAudience = eq(turnEventAudiences.eventId, turnEvents.id);
+    const noAudience = notExists(database.select({ eventId: turnEventAudiences.eventId })
       .from(turnEventAudiences)
-      .where(eq(turnEventAudiences.realmId, realmId))
-      .all();
-    if (audienceRows.length === 0) return [];
+      .where(eventAudience));
+    // An event with explicit audiences can have a null realmId without being global.
+    const global = and(isNull(turnEvents.realmId), noAudience);
+    const scope = realmId === undefined
+      ? undefined
+      : realmId === null
+        ? global
+        : or(
+          exists(database.select({ eventId: turnEventAudiences.eventId }).from(turnEventAudiences)
+            .where(and(eventAudience, eq(turnEventAudiences.realmId, realmId)))),
+          and(noAudience, or(eq(turnEvents.realmId, realmId), includeGlobal ? isNull(turnEvents.realmId) : undefined)),
+        );
 
-    const eventIds = audienceRows.map((row) => row.eventId);
-    const conditions = [eq(turnEvents.gameId, gameId), inArray(turnEvents.id, eventIds)];
-    if (year !== undefined) conditions.push(eq(turnEvents.year, year));
-    if (season !== undefined) conditions.push(eq(turnEvents.season, season));
+    const rows = database.select().from(turnEvents).where(and(
+      eq(turnEvents.gameId, gameId),
+      year === undefined ? undefined : eq(turnEvents.year, year),
+      season === undefined ? undefined : eq(turnEvents.season, season),
+      scope,
+    )).orderBy(desc(turnEvents.year), desc(turnEvents.season)).all();
+    if (rows.length === 0) return [];
 
-    const rows = database.select().from(turnEvents).where(and(...conditions)).orderBy(desc(turnEvents.year)).all();
-    const audiencesByEvent = mapAudiences(database.select().from(turnEventAudiences).where(inArray(turnEventAudiences.eventId, eventIds)).all());
-    return rows.map((row) => serializeEvent(row, audiencesByEvent.get(row.id) ?? []));
+    const audiencesByEvent = mapAudiences(database.select().from(turnEventAudiences)
+      .where(inArray(turnEventAudiences.eventId, rows.map((row) => row.id))).all());
+    return rows.map((row) => serializeEvent(row, audiencesByEvent.get(row.id)));
   }
 
   function getOpenResolutionsForGame(gameId: string, year: number, season: Season): ResolutionQueueItem[] {
@@ -412,7 +430,7 @@ export function createTurnEventService(database: DB = defaultDb) {
   return {
     createEvent,
     createEventInTransaction,
-    getEventsForRealm,
+    getEventsForGame,
     getOpenResolutionsForGame,
     getPendingFinancialActionsForRealm,
   };
@@ -421,6 +439,6 @@ export function createTurnEventService(database: DB = defaultDb) {
 const turnEventService = createTurnEventService();
 
 export const createEvent = turnEventService.createEvent;
-export const getEventsForRealm = turnEventService.getEventsForRealm;
+export const getEventsForGame = turnEventService.getEventsForGame;
 export const getOpenResolutionsForGame = turnEventService.getOpenResolutionsForGame;
 export const getPendingFinancialActionsForRealm = turnEventService.getPendingFinancialActionsForRealm;

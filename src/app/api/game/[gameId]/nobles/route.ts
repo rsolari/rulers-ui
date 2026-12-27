@@ -1,9 +1,9 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
+import { z } from 'zod';
 import { db } from '@/db';
-import { armies, fleets, gosRealms, guildsOrdersSocieties, nobleFamilies, nobles, realms, settlements } from '@/db/schema';
+import { armies, fleets, gosRealmMemberships, guildsOrdersSocieties, nobleFamilies, nobles, realms, settlements } from '@/db/schema';
 import { recomputeGameInitState } from '@/lib/game-init-state';
 import { ESTATE_COSTS } from '@/lib/game-logic/constants';
 import { getDisplayEstateLevelsForRealm, getPaidEstateLevelsForRealm } from '@/lib/game-logic/governance';
@@ -14,121 +14,150 @@ import {
   generateNobleSkill,
 } from '@/lib/tables';
 import { requireOwnedRealmAccess } from '@/lib/auth';
+import { sanitizeNobleForRole } from '@/lib/dto';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
+
+const createNobleSchema = z.object({
+  realmId: z.string().trim().min(1).optional(),
+  familyId: z.string().trim().min(1, 'familyId is required'),
+  name: z.string().trim().min(1, 'name is required'),
+  gender: z.enum(['Male', 'Female']).optional(),
+  age: z.enum(['Infant', 'Adolescent', 'Adult', 'Elderly']).optional(),
+  race: z.string().nullable().optional(),
+  backstory: z.string().nullable().optional(),
+  personality: z.string().nullable().optional(),
+  relationshipWithRuler: z.string().nullable().optional(),
+  belief: z.string().nullable().optional(),
+  valuedObject: z.string().nullable().optional(),
+  valuedPerson: z.string().nullable().optional(),
+  greatestDesire: z.string().nullable().optional(),
+  reasonSkill: z.number().int().optional(),
+  cunningSkill: z.number().int().optional(),
+});
 
 export async function GET(
   request: Request,
+  { params }: { params: Promise<{ gameId: string }> },
 ) {
-  const url = new URL(request.url);
-  const realmId = url.searchParams.get('realmId');
+  try {
+    const { gameId } = await params;
+    const url = new URL(request.url);
+    const requestedRealmId = url.searchParams.get('realmId');
 
-  if (!realmId) {
-    return NextResponse.json({ error: 'realmId required' }, { status: 400 });
-  }
-
-  const [realm, nobleList, settlementList, armyList, fleetList, gosList] = await Promise.all([
-    db.select({
-      rulerNobleId: realms.rulerNobleId,
-      heirNobleId: realms.heirNobleId,
-      actingRulerNobleId: realms.actingRulerNobleId,
-    }).from(realms).where(eq(realms.id, realmId)).get(),
-    db.select().from(nobles).where(eq(nobles.realmId, realmId)),
-    db.select({
-      id: settlements.id,
-      name: settlements.name,
-      kind: settlements.kind,
-      size: settlements.size,
-      governingNobleId: settlements.governingNobleId,
-    }).from(settlements).where(eq(settlements.realmId, realmId)),
-    db.select({
-      id: armies.id,
-      name: armies.name,
-      generalId: armies.generalId,
-    }).from(armies).where(eq(armies.realmId, realmId)),
-    db.select({
-      id: fleets.id,
-      name: fleets.name,
-      admiralId: fleets.admiralId,
-    }).from(fleets).where(eq(fleets.realmId, realmId)),
-    db.select({
-      id: guildsOrdersSocieties.id,
-      name: guildsOrdersSocieties.name,
-      leaderId: guildsOrdersSocieties.leaderId,
-    })
-      .from(guildsOrdersSocieties)
-      .innerJoin(gosRealms, eq(gosRealms.gosId, guildsOrdersSocieties.id))
-      .where(eq(gosRealms.realmId, realmId)),
-  ]);
-
-  const governsByNobleId = new Map<string, string[]>();
-  const officeAssignmentsByNobleId = new Map<string, string[]>();
-  const addGovernanceLabel = (nobleId: string, label: string) => {
-    const labels = governsByNobleId.get(nobleId) ?? [];
-    labels.push(label);
-    governsByNobleId.set(nobleId, labels);
-  };
-  const addOfficeAssignment = (nobleId: string, label: string) => {
-    const labels = officeAssignmentsByNobleId.get(nobleId) ?? [];
-    labels.push(label);
-    officeAssignmentsByNobleId.set(nobleId, labels);
-  };
-
-  if (realm?.rulerNobleId) {
-    addGovernanceLabel(realm.rulerNobleId, 'Ruler');
-  }
-  for (const settlement of settlementList) {
-    if (settlement.kind !== 'watchtower' && settlement.governingNobleId) {
-      const label = `${settlement.name} Governor`;
-      addGovernanceLabel(settlement.governingNobleId, label);
-      addOfficeAssignment(settlement.governingNobleId, label);
+    if (!requestedRealmId) {
+      return NextResponse.json({ error: 'realmId required' }, { status: 400 });
     }
-  }
-  for (const army of armyList) {
-    if (army.generalId) {
-      const label = `${army.name} General`;
-      addGovernanceLabel(army.generalId, label);
-      addOfficeAssignment(army.generalId, label);
-    }
-  }
-  for (const fleet of fleetList) {
-    if (fleet.admiralId) {
-      const label = `${fleet.name} Admiral`;
-      addGovernanceLabel(fleet.admiralId, label);
-      addOfficeAssignment(fleet.admiralId, label);
-    }
-  }
-  for (const gos of gosList) {
-    if (gos.leaderId) {
-      const label = `${gos.name} Leader`;
-      addGovernanceLabel(gos.leaderId, label);
-      addOfficeAssignment(gos.leaderId, label);
-    }
-  }
 
-  const displayEstateByNobleId = getDisplayEstateLevelsForRealm({
-    realmRulerNobleId: realm?.rulerNobleId,
-    settlements: settlementList,
-  });
-  const paidEstateByNobleId = getPaidEstateLevelsForRealm({
-    realmRulerNobleId: realm?.rulerNobleId,
-    settlements: settlementList,
-  });
+    const { realmId, session } = await requireOwnedRealmAccess(gameId, requestedRealmId);
+    const isGm = session.role === 'gm' && session.gameId === gameId;
 
-  return NextResponse.json(nobleList.map((noble) => {
-    const governs = governsByNobleId.get(noble.id) ?? ['At court'];
-    const paidEstateLevel = paidEstateByNobleId.get(noble.id);
+    const [realm, nobleList, settlementList, armyList, fleetList, gosList] = await Promise.all([
+      db.select({
+        rulerNobleId: realms.rulerNobleId,
+        heirNobleId: realms.heirNobleId,
+        actingRulerNobleId: realms.actingRulerNobleId,
+      }).from(realms).where(and(eq(realms.id, realmId), eq(realms.gameId, gameId))).get(),
+      db.select().from(nobles).where(eq(nobles.realmId, realmId)),
+      db.select({
+        id: settlements.id,
+        name: settlements.name,
+        kind: settlements.kind,
+        size: settlements.size,
+        governingNobleId: settlements.governingNobleId,
+      }).from(settlements).where(eq(settlements.realmId, realmId)),
+      db.select({
+        id: armies.id,
+        name: armies.name,
+        generalId: armies.generalId,
+      }).from(armies).where(eq(armies.realmId, realmId)),
+      db.select({
+        id: fleets.id,
+        name: fleets.name,
+        admiralId: fleets.admiralId,
+      }).from(fleets).where(eq(fleets.realmId, realmId)),
+      db.select({
+        id: guildsOrdersSocieties.id,
+        name: guildsOrdersSocieties.name,
+        leaderId: guildsOrdersSocieties.leaderId,
+      })
+        .from(guildsOrdersSocieties)
+        .innerJoin(gosRealmMemberships, eq(gosRealmMemberships.gosId, guildsOrdersSocieties.id))
+        .where(eq(gosRealmMemberships.realmId, realmId)),
+    ]);
 
-    return {
-      ...noble,
-      isRuler: noble.id === realm?.rulerNobleId,
-      isHeir: noble.id === realm?.heirNobleId,
-      isActingRuler: noble.id === realm?.actingRulerNobleId,
-      title: governs[0] ?? null,
-      governs,
-      officeAssignments: officeAssignmentsByNobleId.get(noble.id) ?? [],
-      estateLevel: displayEstateByNobleId.get(noble.id) ?? null,
-      estateCost: paidEstateLevel ? ESTATE_COSTS[paidEstateLevel] : 0,
+    const governsByNobleId = new Map<string, string[]>();
+    const officeAssignmentsByNobleId = new Map<string, string[]>();
+    const addGovernanceLabel = (nobleId: string, label: string) => {
+      const labels = governsByNobleId.get(nobleId) ?? [];
+      labels.push(label);
+      governsByNobleId.set(nobleId, labels);
     };
-  }));
+    const addOfficeAssignment = (nobleId: string, label: string) => {
+      const labels = officeAssignmentsByNobleId.get(nobleId) ?? [];
+      labels.push(label);
+      officeAssignmentsByNobleId.set(nobleId, labels);
+    };
+
+    if (realm?.rulerNobleId) {
+      addGovernanceLabel(realm.rulerNobleId, 'Ruler');
+    }
+    for (const settlement of settlementList) {
+      if (settlement.kind !== 'watchtower' && settlement.governingNobleId) {
+        const label = `${settlement.name} Governor`;
+        addGovernanceLabel(settlement.governingNobleId, label);
+        addOfficeAssignment(settlement.governingNobleId, label);
+      }
+    }
+    for (const army of armyList) {
+      if (army.generalId) {
+        const label = `${army.name} General`;
+        addGovernanceLabel(army.generalId, label);
+        addOfficeAssignment(army.generalId, label);
+      }
+    }
+    for (const fleet of fleetList) {
+      if (fleet.admiralId) {
+        const label = `${fleet.name} Admiral`;
+        addGovernanceLabel(fleet.admiralId, label);
+        addOfficeAssignment(fleet.admiralId, label);
+      }
+    }
+    for (const gos of gosList) {
+      if (gos.leaderId) {
+        const label = `${gos.name} Leader`;
+        addGovernanceLabel(gos.leaderId, label);
+        addOfficeAssignment(gos.leaderId, label);
+      }
+    }
+
+    const displayEstateByNobleId = getDisplayEstateLevelsForRealm({
+      realmRulerNobleId: realm?.rulerNobleId,
+      settlements: settlementList,
+    });
+    const paidEstateByNobleId = getPaidEstateLevelsForRealm({
+      realmRulerNobleId: realm?.rulerNobleId,
+      settlements: settlementList,
+    });
+
+    return NextResponse.json(nobleList.map((noble) => {
+      const governs = governsByNobleId.get(noble.id) ?? ['At court'];
+      const paidEstateLevel = paidEstateByNobleId.get(noble.id);
+
+      return sanitizeNobleForRole({
+        ...noble,
+        isRuler: noble.id === realm?.rulerNobleId,
+        isHeir: noble.id === realm?.heirNobleId,
+        isActingRuler: noble.id === realm?.actingRulerNobleId,
+        title: governs[0] ?? null,
+        governs,
+        officeAssignments: officeAssignmentsByNobleId.get(noble.id) ?? [],
+        estateLevel: displayEstateByNobleId.get(noble.id) ?? null,
+        estateCost: paidEstateLevel ? ESTATE_COSTS[paidEstateLevel] : 0,
+      }, isGm);
+    }));
+  } catch (error) {
+    return handleApiError(error);
+  }
 }
 
 export async function POST(
@@ -137,12 +166,12 @@ export async function POST(
 ) {
   try {
     const { gameId } = await params;
-    const body = await request.json();
+    const body = await parseJsonBody(request, createNobleSchema);
     const { realmId } = await requireOwnedRealmAccess(gameId, body.realmId);
 
     const family = await db.select({ id: nobleFamilies.id })
       .from(nobleFamilies)
-      .where(eq(nobleFamilies.id, body.familyId))
+      .where(and(eq(nobleFamilies.id, body.familyId), eq(nobleFamilies.realmId, realmId)))
       .get();
 
     if (!family) {
@@ -206,8 +235,6 @@ export async function POST(
 
     return NextResponse.json({ noble });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

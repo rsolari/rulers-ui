@@ -81,9 +81,15 @@ describe('GET /api/game/[gameId]/nobles', () => {
     vi.clearAllMocks();
     dbMocks.whereResults.length = 0;
     dbMocks.getResults.length = 0;
+    authMocks.requireOwnedRealmAccess.mockReset();
   });
 
-  it('returns nobles with gm status text and derived title flags', async () => {
+  it('returns nobles with gm status text and derived title flags for GM', async () => {
+    authMocks.requireOwnedRealmAccess.mockResolvedValue({
+      realm: { id: 'realm-1' },
+      realmId: 'realm-1',
+      session: { gameId: 'game-1', role: 'gm', realmId: null },
+    });
     dbMocks.getResults.push({
       name: 'Stonevale',
       rulerNobleId: 'noble-1',
@@ -111,8 +117,12 @@ describe('GET /api/game/[gameId]/nobles', () => {
       [{ id: 'gos-1', name: 'Silver Guild', leaderId: null }],
     );
 
-    const response = await GET(new Request('http://localhost/api/game/game-1/nobles?realmId=realm-1'));
+    const response = await GET(
+      new Request('http://localhost/api/game/game-1/nobles?realmId=realm-1'),
+      { params: Promise.resolve({ gameId: 'game-1' }) },
+    );
 
+    expect(authMocks.requireOwnedRealmAccess).toHaveBeenCalledWith('game-1', 'realm-1');
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual([
       {
@@ -144,6 +154,60 @@ describe('GET /api/game/[gameId]/nobles', () => {
         estateCost: 0,
       },
     ]);
+  });
+
+  it('nulls gmStatusText for non-GM players viewing their own realm nobles', async () => {
+    authMocks.requireOwnedRealmAccess.mockResolvedValue({
+      realm: { id: 'realm-1' },
+      realmId: 'realm-1',
+      session: { gameId: 'game-1', role: 'player', realmId: 'realm-1' },
+    });
+    dbMocks.getResults.push({
+      rulerNobleId: 'noble-1',
+      heirNobleId: null,
+      actingRulerNobleId: null,
+    });
+    dbMocks.whereResults.push(
+      [
+        {
+          id: 'noble-1',
+          realmId: 'realm-1',
+          name: 'Lady Rowan',
+          gmStatusText: 'secret GM note',
+        },
+      ],
+      [],
+      [],
+      [],
+      [],
+    );
+
+    const response = await GET(
+      new Request('http://localhost/api/game/game-1/nobles?realmId=realm-1'),
+      { params: Promise.resolve({ gameId: 'game-1' }) },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([
+      expect.objectContaining({
+        id: 'noble-1',
+        gmStatusText: null,
+      }),
+    ]);
+  });
+
+  it('returns 403 when a player tries to view another realm nobles', async () => {
+    authMocks.requireOwnedRealmAccess.mockRejectedValue(
+      Object.assign(new Error('Realm ownership required'), { status: 403 }),
+    );
+
+    const response = await GET(
+      new Request('http://localhost/api/game/game-1/nobles?realmId=realm-other'),
+      { params: Promise.resolve({ gameId: 'game-1' }) },
+    );
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: 'Realm ownership required' });
   });
 });
 

@@ -25,11 +25,10 @@ import { ApiClientError, getApiErrorMessage, requestJson } from '@/lib/api-clien
 import { TRADITION_DEFS } from '@/lib/game-logic/constants';
 import { buildGameTerritoryMapData } from '@/lib/maps/territory-map';
 import type { EconomyProjectionDto } from '@/lib/economy-dto';
-import { parseTechnicalKnowledge } from '@/lib/technical-knowledge';
-import type { TaxType } from '@/types/game';
 import { TurmoilSummaryCard } from '@/components/turmoil/turmoil-summary-card';
 import { PlayerTurnReportPanel } from '@/components/turn-actions/player-turn-report-panel';
-import type { GovernmentType, PlayerSetupState, Tradition } from '@/types/game';
+import { GAME_STATUS_LABELS } from '@/lib/game-status-labels';
+import type { GovernmentType, PlayerSetupState, TaxType, Tradition } from '@/types/game';
 import type { PlayerSetupChecklist } from '@/lib/game-init-state';
 import type {
   GameDto,
@@ -147,12 +146,11 @@ export default function RealmDashboard() {
         fetch(`/api/game/${gameId}/map`),
       ]);
 
-      const gameData = await gameResponse.json();
-      const realmList: RealmDto[] = (await realmsResponse.json() as RealmResponseDto[]).map((entry) => ({
-        ...entry,
-        technicalKnowledge: parseTechnicalKnowledge(entry.technicalKnowledge),
-      }));
-      const realmData = realmList.find((entry) => entry.id === realmId) || null;
+      const gameData: GameDto = await gameResponse.json();
+      const realmList: RealmResponseDto[] = await realmsResponse.json();
+      const realmData = realmList.find((entry): entry is RealmDto => (
+        entry.id === realmId && 'traditions' in entry
+      )) ?? null;
       const allTerritories: GameTerritoryDto[] = await territoriesResponse.json();
       const settlementsList = await settlementsResponse.json();
       const rulerData = await rulerResponse.json();
@@ -174,8 +172,8 @@ export default function RealmDashboard() {
       if (realmData) {
         setForm({
           name: realmData.name,
-          governmentType: realmData.governmentType as GovernmentType,
-          traditions: JSON.parse(realmData.traditions || '[]'),
+          governmentType: realmData.governmentType,
+          traditions: realmData.traditions,
         });
       }
     }
@@ -248,7 +246,7 @@ export default function RealmDashboard() {
         ...current,
         name: form.name,
         governmentType: form.governmentType,
-        traditions: JSON.stringify(form.traditions),
+        traditions: form.traditions,
       } : current);
       setIdentityStatus('success');
     } catch (error) {
@@ -323,7 +321,7 @@ export default function RealmDashboard() {
           <>
             <StatusPill tone="active">{game.turnPhase}</StatusPill>
             <StatusPill tone="neutral">Year {game.currentYear}, {game.currentSeason}</StatusPill>
-            <StatusPill tone="muted">{game.gamePhase}</StatusPill>
+            <StatusPill tone="muted">{GAME_STATUS_LABELS[game.initState]}</StatusPill>
           </>
         }
         actions={
@@ -404,7 +402,7 @@ export default function RealmDashboard() {
         </Card>
       )}
 
-      {realmId && game.gamePhase === 'Active' ? (
+      {realmId && game.initState === 'active' ? (
         <div className="mb-6">
           <PlayerTurnReportPanel gameId={gameId} realmId={realmId} compact />
         </div>

@@ -1,7 +1,6 @@
 // Seasons and Turn Phases
 export type Season = 'Spring' | 'Summer' | 'Autumn' | 'Winter';
 export type TurnPhase = 'Submission' | 'Resolution' | 'Complete';
-export type GamePhase = 'Setup' | 'RealmCreation' | 'Active' | 'Completed';
 export type GameInitState =
   | 'gm_world_setup'
   | 'player_invites_open'

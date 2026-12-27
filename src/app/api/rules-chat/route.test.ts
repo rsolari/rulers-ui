@@ -4,7 +4,10 @@ vi.mock('@/lib/rules-chat', () => ({
   buildSystemPrompt: vi.fn(() => 'rules system prompt'),
 }));
 
+vi.mock('@/lib/auth', () => ({ resolveSessionFromCookies: vi.fn() }));
+
 import { POST } from './route';
+import { resolveSessionFromCookies } from '@/lib/auth';
 import { buildSystemPrompt } from '@/lib/rules-chat';
 
 const encoder = new TextEncoder();
@@ -34,6 +37,10 @@ describe('POST /api/rules-chat', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(resolveSessionFromCookies).mockResolvedValue({
+      role: 'gm', gameId: 'game', realmId: null, territoryId: null, claimCode: null,
+      displayName: null, initState: 'active', gmSetupState: 'ready', playerSetupState: null,
+    });
     process.env.OPENROUTER_API_KEY = 'test-key';
     vi.stubGlobal('fetch', fetchMock);
     buildSystemPromptMock.mockReturnValue('rules system prompt');
@@ -67,6 +74,15 @@ describe('POST /api/rules-chat', () => {
     ]);
   });
 
+  it('rejects requests without a game role', async () => {
+    vi.mocked(resolveSessionFromCookies).mockImplementationOnce(async () => ({
+      ...await vi.mocked(resolveSessionFromCookies)(), role: null,
+    }));
+    const response = await POST(jsonRequest({ messages: [{ role: 'user', content: 'Question' }] }));
+    expect(response.status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('rejects non-object JSON bodies before calling the provider', async () => {
     const response = await POST(jsonRequest(null));
 
@@ -92,14 +108,11 @@ describe('POST /api/rules-chat', () => {
 
     expect(response.status).toBe(502);
     await expect(response.json()).resolves.toEqual({
-      error: 'Rules advisor provider returned 401',
+      error: 'Rules advisor service error',
     });
     expect(console.error).toHaveBeenCalledWith(
-      '[rules-chat] OpenRouter returned non-OK response',
-      expect.objectContaining({
-        status: 401,
-        body: 'secret provider details',
-      }),
+      '[rules-chat] OpenRouter request failed',
+      { status: 401 },
     );
   });
 

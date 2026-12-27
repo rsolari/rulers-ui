@@ -4,6 +4,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { StatGrid } from '@/components/ui/stat-row';
 import { StatusPill } from '@/components/ui/status-pill';
 import type { EconomyOverviewRealmDto } from '@/lib/economy-dto';
+import { GAME_STATUS_LABELS } from '@/lib/game-status-labels';
 import type { GameDto, GameSettlementDto, GameTerritoryDto, PlayerSlotDto, RealmDto } from '@/types/api';
 
 interface GmStatusSummaryProps {
@@ -107,7 +108,7 @@ function GmStatusSummary({
         <CardContent>
           <p className="pt-4 text-sm text-ink-300">Turn State</p>
           <p className="font-heading text-xl font-bold">{game.currentSeason} {game.currentYear}</p>
-          <p className="text-sm text-ink-300">{game.gamePhase} / {game.turnPhase}</p>
+          <p className="text-sm text-ink-300">{GAME_STATUS_LABELS[game.initState]} / {game.turnPhase}</p>
         </CardContent>
       </Card>
       <Card variant="stat">

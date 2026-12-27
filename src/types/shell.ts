@@ -1,5 +1,5 @@
 import type { GameDto } from '@/types/api';
-import type { GameInitState, GamePhase, GMSetupState, PlayerSetupState } from '@/types/game';
+import type { GameInitState, GMSetupState, PlayerSetupState } from '@/types/game';
 
 export type GameShellRole = 'gm' | 'player' | null;
 
@@ -7,7 +7,6 @@ export interface GameShellSessionDto {
   role: GameShellRole;
   gameId: string | null;
   realmId: string | null;
-  gamePhase: GamePhase | null;
   initState: GameInitState | null;
   gmSetupState: GMSetupState | null;
   playerSetupState: PlayerSetupState | null;

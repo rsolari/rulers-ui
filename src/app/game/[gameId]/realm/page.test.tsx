@@ -40,7 +40,7 @@ const baseRealm = {
   gameId: 'game-1',
   name: 'Old Realm',
   governmentType: 'Monarch',
-  traditions: '[]',
+  traditions: ['Academic'],
   isNPC: false,
   treasury: 100,
   taxType: 'Tribute',
@@ -49,7 +49,7 @@ const baseRealm = {
   turmoilBreakdown: [],
   openTurmoilEventId: null,
   winterUnrestPending: false,
-  technicalKnowledge: '[]',
+  technicalKnowledge: ['Dockyards'],
 };
 
 function stubInitialLoad(patchResponse: JsonResponseMock) {
@@ -58,8 +58,8 @@ function stubInitialLoad(patchResponse: JsonResponseMock) {
       id: 'game-1',
       name: 'Campaign',
       initState: 'parallel_final_setup',
-      turnPhase: 'Setup',
-      gamePhase: 'RealmCreation',
+      gmSetupState: 'ready',
+      turnPhase: 'Submission',
       currentYear: 1,
       currentSeason: 'Spring',
     }))

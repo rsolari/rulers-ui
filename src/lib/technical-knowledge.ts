@@ -1,4 +1,3 @@
-import { parseJson } from '@/lib/json';
 import type { TechnicalKnowledgeKey } from '@/types/game';
 
 export function formatTechnicalKnowledgeLabel(value: string) {
@@ -31,17 +30,6 @@ export const TECHNICAL_KNOWLEDGE_OPTIONS = [
 const TECHNICAL_KNOWLEDGE_OPTION_SET = new Set(
   TECHNICAL_KNOWLEDGE_OPTIONS.map((option) => option.value),
 );
-
-export function parseTechnicalKnowledge(value: string | null | undefined): TechnicalKnowledgeKey[] {
-  const parsed = parseJson<string[]>(value, []);
-  if (!Array.isArray(parsed)) {
-    return [];
-  }
-
-  return Array.from(new Set(
-    parsed.filter((entry): entry is TechnicalKnowledgeKey => typeof entry === 'string' && entry.trim().length > 0),
-  ));
-}
 
 export function sanitizeTechnicalKnowledge(value: unknown): TechnicalKnowledgeKey[] {
   if (!Array.isArray(value)) {

@@ -1,14 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const authMocks = vi.hoisted(() => ({
-  requireOwnedRealmAccess: vi.fn(),
-  isAuthError: vi.fn((error: unknown) => (
-    typeof error === 'object' &&
-    error !== null &&
-    'status' in error &&
-    !('code' in error)
-  )),
-}));
+const authMocks = vi.hoisted(() => {
+  class AuthError extends Error {
+    status: number;
+    constructor(message: string, status = 403) {
+      super(message);
+      this.name = 'AuthError';
+      this.status = status;
+    }
+  }
+  return {
+    AuthError,
+    requireOwnedRealmAccess: vi.fn(),
+    isAuthError: vi.fn((error: unknown) => (
+      error instanceof AuthError || (
+        typeof error === 'object' &&
+        error !== null &&
+        'status' in error &&
+        !('code' in error)
+      )
+    )),
+  };
+});
 
 const actionMocks = vi.hoisted(() => ({
   createBuilding: vi.fn(),
@@ -20,7 +33,8 @@ const dbMocks = vi.hoisted(() => {
   const get = vi.fn();
   const run = vi.fn();
   const where = vi.fn(() => ({ get }));
-  const from = vi.fn(() => ({ where }));
+  const innerJoin = vi.fn(() => ({ where }));
+  const from = vi.fn(() => ({ where, innerJoin }));
   const select = vi.fn(() => ({ from }));
   const deleteWhere = vi.fn(() => ({ run }));
   const deleteFn = vi.fn(() => ({ where: deleteWhere }));
@@ -30,6 +44,7 @@ const dbMocks = vi.hoisted(() => {
     get,
     run,
     where,
+    innerJoin,
     from,
     select,
     deleteWhere,
@@ -51,6 +66,7 @@ describe('POST /api/game/[gameId]/settlements/[settlementId]/buildings', () => {
     dbMocks.get.mockReset();
     dbMocks.run.mockReset();
     dbMocks.where.mockReset();
+    dbMocks.innerJoin.mockReset();
     dbMocks.from.mockReset();
     dbMocks.select.mockReset();
     dbMocks.deleteWhere.mockReset();
@@ -61,7 +77,8 @@ describe('POST /api/game/[gameId]/settlements/[settlementId]/buildings', () => {
       territoryId: 'territory-1',
     });
     dbMocks.where.mockImplementation(() => ({ get: dbMocks.get }));
-    dbMocks.from.mockImplementation(() => ({ where: dbMocks.where }));
+    dbMocks.innerJoin.mockImplementation(() => ({ where: dbMocks.where }));
+    dbMocks.from.mockImplementation(() => ({ where: dbMocks.where, innerJoin: dbMocks.innerJoin }));
     dbMocks.select.mockImplementation(() => ({ from: dbMocks.from }));
     dbMocks.deleteWhere.mockImplementation(() => ({ run: dbMocks.run }));
     dbMocks.deleteFn.mockImplementation(() => ({ where: dbMocks.deleteWhere }));
@@ -194,5 +211,67 @@ describe('POST /api/game/[gameId]/settlements/[settlementId]/buildings', () => {
     await expect(response.json()).resolves.toEqual({
       error: 'Only active construction orders can be cancelled',
     });
+  });
+
+  it('rejects gmOverride or instant from non-GM callers with 403', async () => {
+    authMocks.requireOwnedRealmAccess.mockResolvedValue({
+      realmId: 'realm-1',
+      session: { gameId: 'game-1', role: 'player', realmId: 'realm-1' },
+    });
+
+    const gmOverrideResponse = await POST(new Request('http://localhost/api/game/game-1/settlements/settlement-1/buildings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'Theatre', gmOverride: true }),
+    }), {
+      params: Promise.resolve({ gameId: 'game-1', settlementId: 'settlement-1' }),
+    });
+
+    expect(gmOverrideResponse.status).toBe(403);
+    expect(actionMocks.createBuilding).not.toHaveBeenCalled();
+
+    const instantResponse = await POST(new Request('http://localhost/api/game/game-1/settlements/settlement-1/buildings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'Theatre', instant: true }),
+    }), {
+      params: Promise.resolve({ gameId: 'game-1', settlementId: 'settlement-1' }),
+    });
+
+    expect(instantResponse.status).toBe(403);
+    expect(actionMocks.createBuilding).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 when settlement does not belong to the game', async () => {
+    dbMocks.get.mockResolvedValueOnce(undefined);
+
+    const response = await POST(new Request('http://localhost/api/game/game-1/settlements/other-settlement/buildings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'Theatre' }),
+    }), {
+      params: Promise.resolve({ gameId: 'game-1', settlementId: 'other-settlement' }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(actionMocks.createBuilding).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 on malformed JSON body', async () => {
+    authMocks.requireOwnedRealmAccess.mockResolvedValue({
+      realmId: 'realm-1',
+      session: { gameId: 'game-1', role: 'player', realmId: 'realm-1' },
+    });
+
+    const response = await POST(new Request('http://localhost/api/game/game-1/settlements/settlement-1/buildings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid-json',
+    }), {
+      params: Promise.resolve({ gameId: 'game-1', settlementId: 'settlement-1' }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(actionMocks.createBuilding).not.toHaveBeenCalled();
   });
 });

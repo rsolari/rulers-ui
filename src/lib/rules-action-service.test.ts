@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { initializeDatabaseSchema } from '@/db/bootstrap';
+import { migrateDatabase } from '@/db/migrate';
 import * as schema from '@/db/schema';
 import {
   createBuilding,
@@ -21,7 +21,7 @@ import type { BuildingType, GOSType, ResourceType } from '@/types/game';
 
 function createTestDatabase() {
   const sqlite = new Database(':memory:');
-  initializeDatabaseSchema(sqlite);
+  migrateDatabase(sqlite);
   return {
     sqlite,
     db: drizzle(sqlite, { schema }),
@@ -551,7 +551,7 @@ describe('createBuilding', () => {
       governmentType: 'Monarch',
       treasury,
       taxType: 'Tribute',
-      turmoilSources: '[]',
+      turmoilSources: [],
     }).run();
 
     db.insert(schema.territories).values({
@@ -604,12 +604,11 @@ describe('createBuilding', () => {
 
     db.insert(schema.guildsOrdersSocieties).values({
       id: 'gos-1',
-      realmId: 'realm-1',
+      ownerRealmId: 'realm-1',
       name: 'Order of Stoneworkers',
       type: 'Order',
       treasury: 5000,
     }).run();
-    db.insert(schema.gosRealms).values({ gosId: 'gos-1', realmId: 'realm-1' }).run();
 
     const created = createBuilding('game-1', {
       settlementId: 'settlement-1',
@@ -638,12 +637,11 @@ describe('createBuilding', () => {
 
     db.insert(schema.guildsOrdersSocieties).values({
       id: 'gos-1',
-      realmId: 'realm-1',
+      ownerRealmId: 'realm-1',
       name: 'Order of Stoneworkers',
       type: 'Order',
       treasury: 5000,
     }).run();
-    db.insert(schema.gosRealms).values({ gosId: 'gos-1', realmId: 'realm-1' }).run();
 
     const created = createBuilding('game-1', {
       settlementId: 'settlement-1',
@@ -673,12 +671,11 @@ describe('createBuilding', () => {
 
     db.insert(schema.guildsOrdersSocieties).values({
       id: 'gos-1',
-      realmId: 'realm-1',
+      ownerRealmId: 'realm-1',
       name: 'Pauper Order',
       type: 'Order',
       treasury: 5,
     }).run();
-    db.insert(schema.gosRealms).values({ gosId: 'gos-1', realmId: 'realm-1' }).run();
 
     const error = expectRuleError(() => createBuilding('game-1', {
       settlementId: 'settlement-1',
@@ -831,7 +828,7 @@ describe('createTroopRecruitment', () => {
       governmentType: 'Monarch',
       treasury,
       taxType: 'Tribute',
-      turmoilSources: '[]',
+      turmoilSources: [],
     }).run();
 
     db.insert(schema.territories).values({
@@ -996,12 +993,11 @@ describe('createTroopRecruitment', () => {
 
     db.insert(schema.guildsOrdersSocieties).values({
       id: 'gos-1',
-      realmId: 'realm-1',
+      ownerRealmId: 'realm-1',
       name: 'Order of the Spear',
       type: 'Order',
       treasury: 1000,
     }).run();
-    db.insert(schema.gosRealms).values({ gosId: 'gos-1', realmId: 'realm-1' }).run();
     db.update(schema.settlements)
       .set({ ownerGosId: 'gos-1' })
       .where(eq(schema.settlements.id, 'settlement-1'))
@@ -1036,12 +1032,11 @@ describe('createTroopRecruitment', () => {
 
     db.insert(schema.guildsOrdersSocieties).values({
       id: 'gos-1',
-      realmId: 'realm-1',
+      ownerRealmId: 'realm-1',
       name: 'Order of the Spear',
       type: 'Order',
       treasury: 1000,
     }).run();
-    db.insert(schema.gosRealms).values({ gosId: 'gos-1', realmId: 'realm-1' }).run();
     db.update(schema.settlements)
       .set({ ownerGosId: 'gos-1' })
       .where(eq(schema.settlements.id, 'settlement-1'))
@@ -1077,12 +1072,11 @@ describe('createTroopRecruitment', () => {
 
     db.insert(schema.guildsOrdersSocieties).values({
       id: 'gos-1',
-      realmId: 'realm-1',
+      ownerRealmId: 'realm-1',
       name: 'Pilgrim Order',
       type: 'Order',
       treasury: 1000,
     }).run();
-    db.insert(schema.gosRealms).values({ gosId: 'gos-1', realmId: 'realm-1' }).run();
 
     const error = expectRuleError(() => createTroopRecruitment('game-1', {
       realmId: 'realm-1',
@@ -1139,7 +1133,7 @@ describe('createShipConstruction', () => {
       governmentType: 'Monarch',
       treasury,
       taxType: 'Tribute',
-      turmoilSources: '[]',
+      turmoilSources: [],
     }).run();
 
     db.insert(schema.territories).values({

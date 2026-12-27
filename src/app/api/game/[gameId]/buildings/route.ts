@@ -1,22 +1,55 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { db } from '@/db';
-import { buildings, gosRealms, settlements, territories } from '@/db/schema';
+import { buildings, gosRealmMemberships, settlements, territories } from '@/db/schema';
 import { and, eq, inArray, or } from 'drizzle-orm';
 import { requireGM, requireOwnedRealmAccess, resolveSessionFromCookies } from '@/lib/auth';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { createBuilding } from '@/lib/rules-action-service';
+
+const BUILDING_SIZE_VALUES = ['Tiny', 'Small', 'Medium', 'Large', 'Colossal'] as const;
+const BUILDING_CATEGORY_VALUES = ['Civic', 'Industrial', 'Military', 'Fortification'] as const;
+const BUILDING_MATERIAL_VALUES = ['Timber', 'Stone'] as const;
+const BUILDING_MAINTENANCE_VALUES = ['active', 'suspended-unpaid'] as const;
 
 const PLAYER_EDITABLE_FIELDS = new Set(['buildingId', 'ownerGosId', 'allottedGosId']);
 
-interface RealmScope {
-  found: boolean;
-  realmId: string | null;
-}
+const createBuildingSchema = z.object({
+  settlementId: z.string().min(1).nullable().optional(),
+  territoryId: z.string().min(1).nullable().optional(),
+  hexId: z.string().min(1).nullable().optional(),
+  type: z.string().min(1),
+  technicalKnowledgeKey: z.string().min(1).nullable().optional(),
+  material: z.string().min(1).nullable().optional(),
+  instant: z.boolean().optional(),
+  ownerGosId: z.string().min(1).nullable().optional(),
+  allottedGosId: z.string().min(1).nullable().optional(),
+  wallSize: z.enum(BUILDING_SIZE_VALUES).nullable().optional(),
+  gmOverride: z.boolean().optional(),
+  chargeGosId: z.string().trim().nullable().optional(),
+});
+
+const patchBuildingSchema = z.strictObject({
+  buildingId: z.string().min(1, 'buildingId required'),
+  type: z.string().min(1).optional(),
+  category: z.enum(BUILDING_CATEGORY_VALUES).optional(),
+  size: z.enum(BUILDING_SIZE_VALUES).optional(),
+  material: z.enum(BUILDING_MATERIAL_VALUES).nullable().optional(),
+  isOperational: z.boolean().optional(),
+  maintenanceState: z.enum(BUILDING_MAINTENANCE_VALUES).optional(),
+  constructionTurnsRemaining: z.number().int().min(0).optional(),
+  ownerGosId: z.string().nullable().optional(),
+  allottedGosId: z.string().nullable().optional(),
+  settlementId: z.string().min(1).nullable().optional(),
+  territoryId: z.string().min(1).nullable().optional(),
+});
+
+const deleteBuildingSchema = z.object({
+  buildingId: z.string().min(1, 'buildingId required'),
+});
 
 async function getSettlementRealmForGame(gameId: string, settlementId: string) {
-  const row = await db.select({
-    realmId: settlements.realmId,
-  })
+  return db.select({ realmId: settlements.realmId })
     .from(settlements)
     .innerJoin(territories, eq(settlements.territoryId, territories.id))
     .where(and(
@@ -24,54 +57,39 @@ async function getSettlementRealmForGame(gameId: string, settlementId: string) {
       eq(territories.gameId, gameId),
     ))
     .get();
-
-  return row
-    ? { found: true, realmId: row.realmId ?? null } satisfies RealmScope
-    : { found: false, realmId: null } satisfies RealmScope;
 }
 
 async function getTerritoryRealmForGame(gameId: string, territoryId: string) {
-  const territory = await db.select({ realmId: territories.realmId })
+  return db.select({ realmId: territories.realmId })
     .from(territories)
     .where(and(
       eq(territories.id, territoryId),
       eq(territories.gameId, gameId),
     ))
     .get();
-
-  return territory
-    ? { found: true, realmId: territory.realmId ?? null } satisfies RealmScope
-    : { found: false, realmId: null } satisfies RealmScope;
 }
 
 async function getBuildingAccess(gameId: string, buildingId: string) {
   const building = await db.select().from(buildings).where(eq(buildings.id, buildingId)).get();
-  if (!building) return { building: null, realmId: null };
-
-  if (building.settlementId) {
-    const scope = await getSettlementRealmForGame(gameId, building.settlementId);
-    return scope.found ? { building, realmId: scope.realmId } : { building: null, realmId: null };
-  }
-
-  if (building.territoryId) {
-    const scope = await getTerritoryRealmForGame(gameId, building.territoryId);
-    return scope.found ? { building, realmId: scope.realmId } : { building: null, realmId: null };
-  }
-
-  return { building, realmId: null };
+  const scope = building?.settlementId
+    ? await getSettlementRealmForGame(gameId, building.settlementId)
+    : building?.territoryId
+      ? await getTerritoryRealmForGame(gameId, building.territoryId)
+      : undefined;
+  return scope ? { building, realmId: scope.realmId } : { building: null, realmId: null };
 }
 
 async function assertGosBelongsToRealm(gosId: unknown, realmId: string, field: string) {
-  if (gosId === undefined || gosId === null || gosId === '') return;
+  if (gosId === undefined || gosId === null || gosId === '') return null;
   if (typeof gosId !== 'string') {
     return NextResponse.json({ error: `${field} must be a string or null` }, { status: 400 });
   }
 
-  const membership = await db.select({ gosId: gosRealms.gosId })
-    .from(gosRealms)
+  const membership = await db.select({ gosId: gosRealmMemberships.gosId })
+    .from(gosRealmMemberships)
     .where(and(
-      eq(gosRealms.gosId, gosId),
-      eq(gosRealms.realmId, realmId),
+      eq(gosRealmMemberships.gosId, gosId),
+      eq(gosRealmMemberships.realmId, realmId),
     ))
     .get();
 
@@ -94,8 +112,7 @@ export async function GET(
     const territoryId = url.searchParams.get('territoryId');
 
     if (settlementId) {
-      const scope = await getSettlementRealmForGame(gameId, settlementId);
-      if (!scope.found) {
+      if (!(await getSettlementRealmForGame(gameId, settlementId))) {
         return NextResponse.json({ error: 'Settlement not found' }, { status: 404 });
       }
 
@@ -104,8 +121,7 @@ export async function GET(
     }
 
     if (territoryId) {
-      const scope = await getTerritoryRealmForGame(gameId, territoryId);
-      if (!scope.found) {
+      if (!(await getTerritoryRealmForGame(gameId, territoryId))) {
         return NextResponse.json({ error: 'Territory not found' }, { status: 404 });
       }
 
@@ -129,9 +145,7 @@ export async function GET(
       : await db.select().from(buildings).where(inArray(buildings.territoryId, territoryIds));
     return NextResponse.json(list);
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }
 
@@ -142,11 +156,8 @@ export async function POST(
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    const body = await request.json();
-    const chargeGosId = typeof body.chargeGosId === 'string' && body.chargeGosId.trim()
-      ? body.chargeGosId.trim()
-      : null;
-    const created = await createBuilding(gameId, body, { chargeGosId });
+    const { chargeGosId, ...input } = await parseJsonBody(request, createBuildingSchema);
+    const created = await createBuilding(gameId, input, { chargeGosId: chargeGosId || null });
 
     return NextResponse.json({
       id: created.row.id,
@@ -161,9 +172,7 @@ export async function POST(
       notes: created.notes,
     }, { status: 201 });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }
 
@@ -173,11 +182,7 @@ export async function PATCH(
 ) {
   try {
     const { gameId } = await params;
-    const body = await request.json();
-
-    if (!body.buildingId) {
-      return NextResponse.json({ error: 'buildingId required' }, { status: 400 });
-    }
+    const body = await parseJsonBody(request, patchBuildingSchema);
 
     const session = await resolveSessionFromCookies();
     const isGm = session.gameId === gameId && session.role === 'gm';
@@ -209,6 +214,14 @@ export async function PATCH(
 
       const allottedError = await assertGosBelongsToRealm(body.allottedGosId, realmId, 'allottedGosId');
       if (allottedError) return allottedError;
+    } else {
+      if (body.settlementId && !(await getSettlementRealmForGame(gameId, body.settlementId))) {
+        return NextResponse.json({ error: 'Settlement not found' }, { status: 404 });
+      }
+
+      if (body.territoryId && !(await getTerritoryRealmForGame(gameId, body.territoryId))) {
+        return NextResponse.json({ error: 'Territory not found' }, { status: 404 });
+      }
     }
 
     const updates: Record<string, unknown> = {};
@@ -230,9 +243,7 @@ export async function PATCH(
 
     return NextResponse.json({ updated: true });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }
 
@@ -243,23 +254,17 @@ export async function DELETE(
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    const body = await request.json();
+    const { buildingId } = await parseJsonBody(request, deleteBuildingSchema);
 
-    if (!body.buildingId) {
-      return NextResponse.json({ error: 'buildingId required' }, { status: 400 });
-    }
-
-    const { building } = await getBuildingAccess(gameId, body.buildingId);
+    const { building } = await getBuildingAccess(gameId, buildingId);
     if (!building) {
       return NextResponse.json({ error: 'Building not found' }, { status: 404 });
     }
 
-    await db.delete(buildings).where(eq(buildings.id, body.buildingId));
+    await db.delete(buildings).where(eq(buildings.id, buildingId));
 
     return NextResponse.json({ deleted: true });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

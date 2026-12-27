@@ -30,7 +30,8 @@ import type { GameMapData } from '@/components/map/types';
 import { buildGameTerritoryMapData } from '@/lib/maps/territory-map';
 import { TRADITION_DEFS } from '@/lib/game-logic/constants';
 import { readErrorMessage } from '@/lib/http';
-import { TECHNICAL_KNOWLEDGE_OPTIONS, parseTechnicalKnowledge } from '@/lib/technical-knowledge';
+import { GAME_STATUS_LABELS } from '@/lib/game-status-labels';
+import { TECHNICAL_KNOWLEDGE_OPTIONS } from '@/lib/technical-knowledge';
 import type { GovernmentType, GOSType, TechnicalKnowledgeKey, Tradition } from '@/types/game';
 import type {
   GameDto,
@@ -38,7 +39,6 @@ import type {
   GameTerritoryDto,
   PlayerSlotDto,
   RealmDto,
-  RealmResponseDto,
 } from '@/types/api';
 
 const GOVERNMENT_OPTIONS = [
@@ -399,15 +399,11 @@ export default function GMDashboard() {
       throw new Error(await readErrorMessage(failingResponse!, 'Failed to load GM-only setup data'));
     }
 
-    const realmList: RealmDto[] = (await realmsResponse.json() as RealmResponseDto[]).map((realm) => ({
-      ...realm,
-      technicalKnowledge: parseTechnicalKnowledge(realm.technicalKnowledge),
-    }));
     const overviewData = overviewResponse.ok ? await overviewResponse.json() : null;
 
     return {
       game: await gameResponse.json(),
-      realms: realmList,
+      realms: await realmsResponse.json(),
       territories: await territoriesResponse.json(),
       playerSlots: await slotsResponse.json(),
       economyOverview: overviewData
@@ -633,7 +629,7 @@ export default function GMDashboard() {
       setRealmForm({
         name: realm.name,
         governmentType: realm.governmentType as GovernmentType,
-        traditions: JSON.parse(realm.traditions || '[]'),
+        traditions: realm.traditions,
         technicalKnowledge: realm.technicalKnowledge,
         treasury: realm.treasury,
       });
@@ -1131,7 +1127,7 @@ export default function GMDashboard() {
                 <div className="rounded border border-card-border bg-parchment-100/40 p-4">
                   <p className="text-sm text-ink-300">Current Turn</p>
                   <p className="font-heading text-xl font-bold">{game.currentSeason} {game.currentYear}</p>
-                  <p className="text-sm text-ink-300">{game.gamePhase} / {game.turnPhase}</p>
+                  <p className="text-sm text-ink-300">{GAME_STATUS_LABELS[game.initState]} / {game.turnPhase}</p>
                 </div>
                 <div className="rounded border border-card-border bg-parchment-100/40 p-4">
                   <p className="text-sm text-ink-300">Setup Blockers</p>

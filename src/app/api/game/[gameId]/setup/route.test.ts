@@ -228,7 +228,6 @@ describe('POST /api/game/[gameId]/setup', () => {
         values: {
           initState: 'player_invites_open',
           gmSetupState: 'configuring',
-          gamePhase: 'RealmCreation',
           turnPhase: 'Submission',
         },
       },
@@ -286,7 +285,7 @@ describe('POST /api/game/[gameId]/setup', () => {
           gameId: 'game-1',
           name: 'NPC Realm',
           governmentType: 'Monarch',
-          traditions: JSON.stringify(['Academic']),
+          traditions: ['Academic'],
           isNPC: true,
           treasury: 0,
           taxType: 'Tribute',
@@ -295,7 +294,6 @@ describe('POST /api/game/[gameId]/setup', () => {
           foodBalance: 0,
           consecutiveFoodShortageSeasons: 0,
           consecutiveFoodRecoverySeasons: 0,
-          turmoilSources: '[]',
         },
       },
       {
@@ -479,13 +477,6 @@ describe('POST /api/game/[gameId]/setup', () => {
         kind: 'update',
         table: realms,
         values: {
-          capitalSettlementId: 'uuid-5',
-        },
-      },
-      {
-        kind: 'update',
-        table: realms,
-        values: {
           treasury: expect.any(Number),
         },
       },
@@ -495,7 +486,6 @@ describe('POST /api/game/[gameId]/setup', () => {
         values: {
           initState: 'player_invites_open',
           gmSetupState: 'configuring',
-          gamePhase: 'RealmCreation',
           turnPhase: 'Submission',
         },
       },

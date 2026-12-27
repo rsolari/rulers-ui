@@ -8,7 +8,6 @@ describe('buildGameNavigation', () => {
       pathname: '/game/game-1/realm/nobles',
       role: 'player',
       initState: 'active',
-      gamePhase: 'Active',
       activeRealmId: 'realm-1',
       isGmManagingRealm: false,
     });
@@ -29,7 +28,6 @@ describe('buildGameNavigation', () => {
       pathname: '/game/game-1/realm/ruler/create',
       role: 'player',
       initState: 'parallel_final_setup',
-      gamePhase: 'RealmCreation',
       activeRealmId: 'realm-1',
       isGmManagingRealm: false,
     });
@@ -44,7 +42,6 @@ describe('buildGameNavigation', () => {
       pathname: '/game/game-1/gm/realm-slots',
       role: 'gm',
       initState: 'player_invites_open',
-      gamePhase: 'RealmCreation',
       activeRealmId: null,
       isGmManagingRealm: false,
     });
@@ -60,7 +57,6 @@ describe('buildGameNavigation', () => {
       pathname: '/game/game-1/map',
       role: 'gm',
       initState: 'active',
-      gamePhase: 'Active',
       activeRealmId: null,
       isGmManagingRealm: false,
     });
@@ -74,7 +70,6 @@ describe('buildGameNavigation', () => {
       pathname: '/game/game-1/gm',
       role: 'gm',
       initState: 'active',
-      gamePhase: 'Active',
       activeRealmId: null,
       isGmManagingRealm: false,
     });
@@ -90,7 +85,6 @@ describe('buildGameNavigation', () => {
       pathname: '/game/game-1/realm/trade',
       role: 'gm',
       initState: 'active',
-      gamePhase: 'Active',
       activeRealmId: 'realm-2',
       isGmManagingRealm: true,
     });
@@ -108,7 +102,6 @@ describe('buildGameNavigation', () => {
       pathname: '/game/game-1/create-realm',
       role: 'player',
       initState: 'player_invites_open',
-      gamePhase: 'RealmCreation',
       activeRealmId: null,
       isGmManagingRealm: false,
     });

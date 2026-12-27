@@ -8,7 +8,7 @@ import {
   economicSnapshots,
   games,
   guildsOrdersSocieties,
-  gosRealms,
+  gosRealmMemberships,
   industries,
   gosUnrestStates,
   nobles,
@@ -56,10 +56,8 @@ import type {
   ResourceType,
   Season,
   SettlementSize,
-  TechnicalKnowledgeKey,
   TaxType,
   TradeImportSelection,
-  Tradition,
   ShipType,
   TroopType,
   TurmoilSource,
@@ -388,12 +386,12 @@ function loadGameEconomyState(
 
   const gosRows = realmIds.length > 0
     ? database.select({
-      realmId: gosRealms.realmId,
+      realmId: gosRealmMemberships.realmId,
       gos: guildsOrdersSocieties,
     })
-      .from(gosRealms)
-      .innerJoin(guildsOrdersSocieties, eq(gosRealms.gosId, guildsOrdersSocieties.id))
-      .where(inArray(gosRealms.realmId, realmIds))
+      .from(gosRealmMemberships)
+      .innerJoin(guildsOrdersSocieties, eq(gosRealmMemberships.gosId, guildsOrdersSocieties.id))
+      .where(inArray(gosRealmMemberships.realmId, realmIds))
       .all()
     : [];
   const nobleGrievanceRows = realmIds.length > 0
@@ -666,13 +664,13 @@ function loadGameEconomyState(
       foodBalance: realm.foodBalance,
       consecutiveFoodShortageSeasons: realm.consecutiveFoodShortageSeasons,
       consecutiveFoodRecoverySeasons: realm.consecutiveFoodRecoverySeasons,
-      technicalKnowledge: parseJson<TechnicalKnowledgeKey[]>(realm.technicalKnowledge, []),
+      technicalKnowledge: realm.technicalKnowledge,
       turmoilSources: buildRealmTurmoilSources({
-        storedSources: parseJson<TurmoilSource[]>(realm.turmoilSources, []),
+        storedSources: realm.turmoilSources,
         nobleSources: nobleSourcesByRealm.get(realm.id),
         gosSources: gosSourcesByRealm.get(realm.id),
       }),
-      traditions: parseJson<Tradition[]>(realm.traditions, []),
+      traditions: realm.traditions,
       territories: territoryRows
         .filter((territory) => territory.realmId === realm.id)
         .map((territory) => ({
@@ -795,9 +793,8 @@ function loadGameEconomyState(
       alcoveNames: parseJson<string[]>(gos.alcoveNames, []),
       centreNames: parseJson<string[]>(gos.centreNames, []),
       firstBuildingId: gos.firstBuildingId,
-      // Attribute per-GOS income to the home realm only so the ledger entry
-      // shows once even when a GOS operates across multiple realms.
-      income: gos.realmId === realm.id ? (guildIncomeByGos.get(gos.id) ?? 0) : 0,
+      // Attribute per-GOS income to its owning realm only, even for shared organizations.
+      income: gos.ownerRealmId === realm.id ? (guildIncomeByGos.get(gos.id) ?? 0) : 0,
     })),
     seasonalModifiers: modifiersByRealm.get(realm.id) ?? [],
     report: reportsByRealm.has(realm.id)
@@ -1306,8 +1303,8 @@ export function createEconomyService(database: DB = defaultDb) {
             foodBalance: result.food.surplus,
             consecutiveFoodShortageSeasons: result.food.consecutiveShortageSeasons,
             consecutiveFoodRecoverySeasons: result.food.consecutiveRecoverySeasons,
-            technicalKnowledge: JSON.stringify(result.technicalKnowledge),
-            turmoilSources: JSON.stringify(result.turmoil.sources),
+            technicalKnowledge: result.technicalKnowledge,
+            turmoilSources: result.turmoil.sources,
           })
           .where(eq(realms.id, realm.id))
           .run();

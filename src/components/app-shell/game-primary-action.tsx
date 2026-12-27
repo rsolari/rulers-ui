@@ -69,7 +69,7 @@ export function GamePrimaryAction({ shell, onRefresh }: GamePrimaryActionProps) 
       return <LinkButton href={`/game/${game.id}/create-realm`} label="Create Realm" />;
     }
 
-    if (game.gamePhase === 'Active') {
+    if (game.initState === 'active') {
       return <LinkButton href={`/game/${game.id}/realm/report`} label="Turn Report" />;
     }
 

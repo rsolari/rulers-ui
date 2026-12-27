@@ -1,30 +1,44 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { resourceSites, territories } from '@/db/schema';
 import { and, eq, inArray } from 'drizzle-orm';
-import { requireGM } from '@/lib/auth';
+import { AuthError, requireGM, requireGameParticipant } from '@/lib/auth';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { createResourceSite } from '@/lib/rules-action-service';
 
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ gameId: string }> }
 ) {
-  const { gameId } = await params;
-  const url = new URL(request.url);
-  const realmId = url.searchParams.get('realmId');
+  try {
+    const { gameId } = await params;
+    const { isGm, realmId: sessionRealmId } = await requireGameParticipant(gameId);
+    const url = new URL(request.url);
+    const requestedRealmId = url.searchParams.get('realmId');
 
-  const condition = realmId
-    ? and(eq(territories.gameId, gameId), eq(territories.realmId, realmId))
-    : eq(territories.gameId, gameId);
+    if (!isGm && requestedRealmId && requestedRealmId !== sessionRealmId) {
+      throw new AuthError('Realm ownership required', 403);
+    }
 
-  const terrs = await db.select().from(territories).where(condition);
-  const terrIds = terrs.map(t => t.id);
+    const effectiveRealmId = isGm ? requestedRealmId : sessionRealmId;
+    if (!isGm && !effectiveRealmId) {
+      return NextResponse.json([]);
+    }
 
-  if (terrIds.length === 0) return NextResponse.json([]);
+    const condition = effectiveRealmId
+      ? and(eq(territories.gameId, gameId), eq(territories.realmId, effectiveRealmId))
+      : eq(territories.gameId, gameId);
 
-  const list = await db.select().from(resourceSites).where(inArray(resourceSites.territoryId, terrIds));
-  return NextResponse.json(list);
+    const terrs = await db.select().from(territories).where(condition);
+    const terrIds = terrs.map(t => t.id);
+
+    if (terrIds.length === 0) return NextResponse.json([]);
+
+    const list = await db.select().from(resourceSites).where(inArray(resourceSites.territoryId, terrIds));
+    return NextResponse.json(list);
+  } catch (error) {
+    return handleApiError(error);
+  }
 }
 
 export async function POST(
@@ -34,13 +48,11 @@ export async function POST(
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    const body = await request.json();
+    const body = await parseJsonBody<Parameters<typeof createResourceSite>[1]>(request);
     const created = await createResourceSite(gameId, body);
 
     return NextResponse.json(created.row, { status: 201 });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

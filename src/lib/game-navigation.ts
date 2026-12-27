@@ -1,4 +1,4 @@
-import type { GameInitState, GamePhase } from '@/types/game';
+import type { GameInitState } from '@/types/game';
 import type { GameShellRole } from '@/types/shell';
 
 export interface ShellNavItem {
@@ -22,7 +22,6 @@ interface BuildGameNavigationInput {
   pathname: string;
   role: GameShellRole;
   initState: GameInitState;
-  gamePhase: GamePhase;
   activeRealmId: string | null;
   isGmManagingRealm: boolean;
 }
@@ -87,8 +86,8 @@ export function buildGameNavigation(input: BuildGameNavigationInput): {
   sections: ShellNavSection[];
   homeHref: string;
 } {
-  const { gameId, pathname, role, initState, gamePhase, activeRealmId, isGmManagingRealm } = input;
-  const activeOrCompleted = gamePhase === 'Active' || initState === 'completed';
+  const { gameId, pathname, role, initState, activeRealmId, isGmManagingRealm } = input;
+  const activeOrCompleted = initState === 'active' || initState === 'completed';
   const hasRealm = Boolean(activeRealmId);
 
   if (role === 'gm') {
@@ -181,7 +180,7 @@ export function buildGameNavigation(input: BuildGameNavigationInput): {
     homeHref: hasRealm ? `/game/${gameId}/realm` : `/game/${gameId}/create-realm`,
     sections: [{
       id: 'player',
-      label: initState === 'active' || initState === 'completed' ? 'Realm' : 'Setup',
+      label: activeOrCompleted ? 'Realm' : 'Setup',
       items: playerBaseItems.map((item) => itemFromDefinition(gameId, pathname, item, null, false)),
     }],
   };

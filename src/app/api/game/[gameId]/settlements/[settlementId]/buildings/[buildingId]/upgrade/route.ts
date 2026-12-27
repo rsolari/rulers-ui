@@ -1,9 +1,10 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { and, eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { db } from '@/db';
-import { buildings, settlements } from '@/db/schema';
+import { buildings, settlements, territories } from '@/db/schema';
 import { requireOwnedRealmAccess } from '@/lib/auth';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import {
   BUILDING_DEFS,
   BUILDING_SIZE_DATA,
@@ -15,6 +16,26 @@ import {
   upgradeBuilding,
 } from '@/lib/rules-action-service';
 import type { BuildingSize, BuildingType } from '@/types/game';
+
+const upgradeBuildingSchema = z.object({
+  targetType: z.string().min(1),
+});
+
+async function getGameSettlement(gameId: string, settlementId: string) {
+  return db
+    .select({
+      id: settlements.id,
+      realmId: settlements.realmId,
+      kind: settlements.kind,
+    })
+    .from(settlements)
+    .innerJoin(territories, eq(settlements.territoryId, territories.id))
+    .where(and(
+      eq(settlements.id, settlementId),
+      eq(territories.gameId, gameId),
+    ))
+    .get();
+}
 
 function getBuildingUpgradeOptions(
   gameId: string,
@@ -73,9 +94,7 @@ export async function GET(
 ) {
   try {
     const { gameId, settlementId, buildingId } = await params;
-    const settlement = await db.select().from(settlements)
-      .where(eq(settlements.id, settlementId))
-      .get();
+    const settlement = await getGameSettlement(gameId, settlementId);
 
     if (!settlement) {
       return NextResponse.json({ error: 'Settlement not found' }, { status: 404 });
@@ -116,9 +135,7 @@ export async function GET(
       ),
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }
 
@@ -128,9 +145,7 @@ export async function POST(
 ) {
   try {
     const { gameId, settlementId, buildingId } = await params;
-    const settlement = await db.select().from(settlements)
-      .where(eq(settlements.id, settlementId))
-      .get();
+    const settlement = await getGameSettlement(gameId, settlementId);
 
     if (!settlement) {
       return NextResponse.json({ error: 'Settlement not found' }, { status: 404 });
@@ -154,10 +169,10 @@ export async function POST(
 
     await requireOwnedRealmAccess(gameId, settlement.realmId);
 
-    const body = await request.json();
+    const { targetType } = await parseJsonBody(request, upgradeBuildingSchema);
     const upgraded = await upgradeBuilding(gameId, {
       buildingId,
-      targetType: body.targetType,
+      targetType,
     }, {
       chargeTreasury: true,
     });
@@ -173,8 +188,6 @@ export async function POST(
       notes: upgraded.notes,
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

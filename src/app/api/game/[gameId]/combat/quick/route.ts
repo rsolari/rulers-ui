@@ -1,7 +1,16 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { z } from 'zod';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { requireGM } from '@/lib/auth';
 import { resolveArmyQuickCombat } from '@/lib/game-logic/quick-combat-service';
+
+import { idSchema } from '../../governance/schemas';
+
+const quickCombatSchema = z.object({
+  attackerArmyId: idSchema,
+  defenderArmyId: idSchema.optional(),
+  defenderSettlementId: idSchema.optional(),
+});
 
 export async function POST(
   request: Request,
@@ -10,26 +19,10 @@ export async function POST(
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    const body = await request.json() as {
-      attackerArmyId?: string;
-      defenderArmyId?: string;
-      defenderSettlementId?: string;
-    };
-
-    if (!body.attackerArmyId) {
-      return NextResponse.json({ error: 'attackerArmyId required' }, { status: 400 });
-    }
-
-    const result = resolveArmyQuickCombat(gameId, {
-      attackerArmyId: body.attackerArmyId,
-      defenderArmyId: body.defenderArmyId,
-      defenderSettlementId: body.defenderSettlementId,
-    });
-
+    const body = await parseJsonBody(request, quickCombatSchema);
+    const result = resolveArmyQuickCombat(gameId, body);
     return NextResponse.json(result);
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

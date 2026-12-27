@@ -5,6 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Button } from '@/components/ui/button';
 import { useRulesChat } from '@/hooks/use-rules-chat';
+import { RULES_CHAT_MAX_MESSAGE_LENGTH } from '@/lib/rules-chat-limits';
 
 export function RulesChat() {
   const [open, setOpen] = useState(false);
@@ -114,6 +115,7 @@ export function RulesChat() {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Ask about the rules..."
+              maxLength={RULES_CHAT_MAX_MESSAGE_LENGTH}
               rows={1}
               className="flex-1 resize-none rounded border-2 border-input-border bg-input-bg px-3 py-2 text-sm text-ink-500 placeholder:text-ink-200 focus:border-accent focus:outline-none"
             />

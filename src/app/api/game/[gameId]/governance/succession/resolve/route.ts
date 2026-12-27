@@ -1,8 +1,19 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { z } from 'zod';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { requireGM } from '@/lib/auth';
 import { resolveSuccession } from '@/lib/game-logic/governance';
+
+import { idSchema, optionalIdSchema, turnSchema } from '../../schemas';
+
+const successionSchema = turnSchema.extend({
+  realmId: idSchema,
+  newRulerNobleId: idSchema,
+  newHeirNobleId: optionalIdSchema,
+  actingRulerNobleId: optionalIdSchema,
+  description: z.string(),
+});
 
 export async function POST(
   request: Request,
@@ -10,8 +21,8 @@ export async function POST(
 ) {
   try {
     const { gameId } = await params;
-    const body = await request.json();
     await requireGM(gameId);
+    const body = await parseJsonBody(request, successionSchema);
 
     const result = db.transaction((tx) => resolveSuccession(tx, {
       gameId,
@@ -32,8 +43,6 @@ export async function POST(
       governanceState: 'stable',
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

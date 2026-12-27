@@ -1,10 +1,19 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { db } from '@/db';
 import { resourceSites, territories } from '@/db/schema';
 import { and, eq, inArray } from 'drizzle-orm';
 import { AuthError, requireGM, requireGameParticipant } from '@/lib/auth';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { createResourceSite } from '@/lib/rules-action-service';
+import { entityIdSchema, resourceRaritySchema, resourceTypeSchema } from '@/lib/world-input-schemas';
+
+const createResourceSchema = z.strictObject({
+  territoryId: entityIdSchema,
+  settlementId: entityIdSchema.nullish(),
+  resourceType: resourceTypeSchema,
+  rarity: resourceRaritySchema.nullish(),
+});
 
 export async function GET(
   request: Request,
@@ -48,7 +57,7 @@ export async function POST(
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    const body = await parseJsonBody<Parameters<typeof createResourceSite>[1]>(request);
+    const body = await parseJsonBody(request, createResourceSchema);
     const created = await createResourceSite(gameId, body);
 
     return NextResponse.json(created.row, { status: 201 });

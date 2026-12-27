@@ -1,10 +1,12 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '@/db';
-import { fleets } from '@/db/schema';
-import { requireGame, requireOwnedRealmAccess } from '@/lib/auth';
+import { fleets, realms } from '@/db/schema';
+import { requireGameParticipant, requireOwnedRealmAccess } from '@/lib/auth';
 import { assignFleetAdmiral } from '@/lib/game-logic/governance';
+
+import { officeAssignmentSchema } from '../../../governance/schemas';
 
 export async function POST(
   request: Request,
@@ -12,8 +14,12 @@ export async function POST(
 ) {
   try {
     const { gameId, fleetId } = await params;
-    const body = await request.json();
-    const fleet = await db.select().from(fleets).where(eq(fleets.id, fleetId)).get();
+    const { game } = await requireGameParticipant(gameId);
+    const body = await parseJsonBody(request, officeAssignmentSchema);
+    const fleet = await db.select({ realmId: fleets.realmId }).from(fleets)
+      .innerJoin(realms, eq(realms.id, fleets.realmId))
+      .where(and(eq(fleets.id, fleetId), eq(realms.gameId, gameId)))
+      .get();
 
     if (!fleet) {
       return NextResponse.json({ error: 'Fleet not found' }, { status: 404 });
@@ -21,7 +27,6 @@ export async function POST(
 
     await requireOwnedRealmAccess(gameId, fleet.realmId);
 
-    const game = await requireGame(gameId);
     const admiralId = db.transaction((tx) => assignFleetAdmiral(tx, {
       gameId,
       fleetId,
@@ -33,8 +38,6 @@ export async function POST(
 
     return NextResponse.json({ fleetId, admiralId });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

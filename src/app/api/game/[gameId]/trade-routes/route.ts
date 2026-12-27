@@ -1,8 +1,18 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { requireGM, requireGameParticipant } from '@/lib/auth';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { createTradeRoute } from '@/lib/rules-action-service';
 import { getTradeRouteOverview } from '@/lib/economy-service';
+import { entityIdSchema } from '@/lib/world-input-schemas';
+
+const createTradeRouteSchema = z.strictObject({
+  realm1Id: entityIdSchema,
+  realm2Id: entityIdSchema,
+  settlement1Id: entityIdSchema,
+  settlement2Id: entityIdSchema,
+  pathMode: z.enum(['land', 'river', 'sea', 'mixed']).nullish(),
+});
 
 export async function GET(
   _request: Request,
@@ -35,7 +45,7 @@ export async function POST(
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    const body = await parseJsonBody<Parameters<typeof createTradeRoute>[1]>(request);
+    const body = await parseJsonBody(request, createTradeRouteSchema);
     const created = await createTradeRoute(gameId, body);
 
     return NextResponse.json({

@@ -85,6 +85,8 @@ function createDraftState(action: TurnActionRecord): TurnActionUpdateDto {
     financialType: action.financialType ?? undefined,
     buildingType: action.buildingType,
     troopType: action.troopType,
+    shipType: action.shipType,
+    fleetId: action.fleetId,
     settlementId: action.settlementId,
     territoryId: action.territoryId,
     material: action.material,
@@ -102,6 +104,39 @@ function createDraftState(action: TurnActionRecord): TurnActionUpdateDto {
     outcome: action.outcome,
     resolutionSummary: action.resolutionSummary,
     resolutionRolls: action.resolutionRolls,
+  };
+}
+
+function getDraftPatch(kind: TurnActionRecord['kind'], draft: TurnActionUpdateDto): TurnActionUpdateDto {
+  if (kind === 'political') {
+    return {
+      description: draft.description,
+      actionWords: draft.actionWords,
+      targetRealmId: draft.targetRealmId,
+      assignedNobleId: draft.assignedNobleId,
+      triggerCondition: draft.triggerCondition,
+    };
+  }
+  return {
+    description: draft.description,
+    financialType: draft.financialType,
+    buildingType: draft.buildingType,
+    troopType: draft.troopType,
+    shipType: draft.shipType,
+    fleetId: draft.fleetId,
+    settlementId: draft.settlementId,
+    territoryId: draft.territoryId,
+    material: draft.material,
+    wallSize: draft.wallSize,
+    ownerGosId: draft.ownerGosId,
+    allottedGosId: draft.allottedGosId,
+    locationType: draft.locationType,
+    buildingSize: draft.buildingSize,
+    takesBuildingSlot: draft.takesBuildingSlot,
+    constructionTurns: draft.constructionTurns,
+    taxType: draft.taxType,
+    technicalKnowledgeKey: draft.technicalKnowledgeKey,
+    cost: draft.cost,
   };
 }
 
@@ -426,7 +461,7 @@ export function TurnActionCard({
   function updateBuildingType(buildingType: string) {
     setDraft((current) => ({
       ...current,
-      buildingType: buildingType as TurnActionUpdateDto['buildingType'],
+      buildingType: (buildingType || null) as TurnActionUpdateDto['buildingType'],
       allottedGosId: getDefaultAllottedGosId(buildingType),
     }));
   }
@@ -545,7 +580,7 @@ export function TurnActionCard({
                   label="Settlement"
                   options={settlementOptions}
                   value={draft.settlementId ?? ''}
-                  onChange={(event) => setDraft((current) => ({ ...current, settlementId: event.target.value }))}
+                  onChange={(event) => setDraft((current) => ({ ...current, settlementId: event.target.value || null }))}
                   disabled={!editable}
                 />
                 {requiredAllotmentType && allotmentOptions.length > 0 ? (
@@ -567,7 +602,7 @@ export function TurnActionCard({
                   value={draft.buildingType ?? ''}
                   onChange={(event) => setDraft((current) => ({
                     ...current,
-                    buildingType: event.target.value as TurnActionUpdateDto['buildingType'],
+                    buildingType: (event.target.value || null) as TurnActionUpdateDto['buildingType'],
                   }))}
                   disabled={!editable}
                 />
@@ -575,7 +610,7 @@ export function TurnActionCard({
                   label="Settlement"
                   options={settlementOptions}
                   value={draft.settlementId ?? ''}
-                  onChange={(event) => setDraft((current) => ({ ...current, settlementId: event.target.value }))}
+                  onChange={(event) => setDraft((current) => ({ ...current, settlementId: event.target.value || null }))}
                   disabled={!editable}
                 />
               </div>
@@ -588,7 +623,7 @@ export function TurnActionCard({
                   value={draft.troopType ?? ''}
                   onChange={(event) => setDraft((current) => ({
                     ...current,
-                    troopType: event.target.value as TurnActionUpdateDto['troopType'],
+                    troopType: (event.target.value || null) as TurnActionUpdateDto['troopType'],
                   }))}
                   disabled={!editable}
                 />
@@ -596,7 +631,7 @@ export function TurnActionCard({
                   label="Settlement"
                   options={settlementOptions}
                   value={draft.settlementId ?? ''}
-                  onChange={(event) => setDraft((current) => ({ ...current, settlementId: event.target.value }))}
+                  onChange={(event) => setDraft((current) => ({ ...current, settlementId: event.target.value || null }))}
                   disabled={!editable}
                 />
               </div>
@@ -722,7 +757,7 @@ export function TurnActionCard({
                     };
                     void onSave(gmPayload);
                   } else {
-                    void onSave(draft);
+                    void onSave(getDraftPatch(action.kind, draft));
                   }
                 }}
                 disabled={saving}

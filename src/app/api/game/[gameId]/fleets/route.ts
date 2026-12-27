@@ -1,18 +1,32 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { z } from 'zod';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, exists, inArray } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { db } from '@/db';
 import { fleets, nobles, settlements, ships, territories } from '@/db/schema';
 import { requireOwnedRealmAccess } from '@/lib/auth';
-import { getDefaultFleetHexId, getWaterHexById } from '@/lib/game-logic/maps';
+import { getDefaultFleetHexId } from '@/lib/game-logic/maps';
+import { sanitizeNobleForRole } from '@/lib/dto';
+import { findGameHex } from '../governance/game-hex';
+import { idSchema, optionalIdSchema } from '../governance/schemas';
 import { SHIP_DEFS } from '@/lib/game-logic/constants';
 import { recomputeGameInitState } from '@/lib/game-init-state';
 import { assertNobleCanHoldExclusiveOffice } from '@/lib/game-logic/nobles';
 import { isRuleValidationError, prepareRealmShipConstruction } from '@/lib/rules-action-service';
-import type { ShipType, WaterZoneType } from '@/types/game';
+import type { ShipType } from '@/types/game';
 
 const SHIP_TYPES = Object.keys(SHIP_DEFS) as ShipType[];
+
+const fleetSchema = z.object({
+  name: z.string({ error: 'Fleet name is required' }).trim().min(1, 'Fleet name is required'),
+  realmId: optionalIdSchema,
+  admiralId: optionalIdSchema,
+  locationHexId: optionalIdSchema,
+  locationTerritoryId: idSchema,
+  homeSettlementId: optionalIdSchema,
+  waterZoneType: z.enum(['river', 'coast', 'ocean']).nullish(),
+});
 
 function getShipConstructionOptions(gameId: string, realmId: string, settlementId: string | null) {
   return SHIP_TYPES.map((type) => {
@@ -74,7 +88,8 @@ export async function GET(
     const { gameId } = await params;
     const url = new URL(request.url);
     const requestedRealmId = url.searchParams.get('realmId');
-    const { realmId } = await requireOwnedRealmAccess(gameId, requestedRealmId);
+    const { realmId, session } = await requireOwnedRealmAccess(gameId, requestedRealmId);
+    const isGm = session.role === 'gm' && session.gameId === gameId;
 
     const fleetList = await db.select().from(fleets).where(eq(fleets.realmId, realmId)).all();
     const admiralIds = [...new Set(
@@ -89,16 +104,18 @@ export async function GET(
         gmStatusText: nobles.gmStatusText,
       })
         .from(nobles)
-        .where(inArray(nobles.id, admiralIds))
+        .where(and(inArray(nobles.id, admiralIds), eq(nobles.realmId, realmId)))
         .all()
       : [];
-    const admiralById = new Map(admirals.map((admiral) => [admiral.id, admiral]));
+    const admiralById = new Map(admirals.map((admiral) => [admiral.id, sanitizeNobleForRole(admiral, isGm)]));
     const shipList = await db.select().from(ships).where(eq(ships.realmId, realmId)).all();
     const constructionSettlements = await db.select({ id: settlements.id })
       .from(settlements)
       .where(and(
         eq(settlements.realmId, realmId),
         eq(settlements.kind, 'settlement'),
+        exists(db.select({ id: territories.id }).from(territories)
+          .where(and(eq(territories.id, settlements.territoryId), eq(territories.gameId, gameId)))),
       ))
       .all();
     const constructionSettlementIds = constructionSettlements.map((settlement) => settlement.id);
@@ -121,9 +138,7 @@ export async function GET(
       ),
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }
 
@@ -133,19 +148,12 @@ export async function POST(
 ) {
   try {
     const { gameId } = await params;
-    const body = await request.json();
+    const body = await parseJsonBody(request, fleetSchema);
     const access = await requireOwnedRealmAccess(gameId, body.realmId);
     const realmId = access.realmId;
     const isPlayer = access.session.gameId === gameId && access.session.role === 'player';
-    const locationHex = body.locationHexId
-      ? await getWaterHexById(db, body.locationHexId)
-      : null;
-
-    const locationTerritoryId = body.locationTerritoryId as string | undefined;
-
-    if (!locationTerritoryId) {
-      return NextResponse.json({ error: 'locationTerritoryId required' }, { status: 400 });
-    }
+    const locationHex = body.locationHexId ? findGameHex(gameId, body.locationHexId, 'water') : null;
+    const { locationTerritoryId } = body;
 
     if (body.locationHexId && !locationHex) {
       return NextResponse.json({ error: 'Fleet must be placed on a water hex' }, { status: 400 });
@@ -176,12 +184,7 @@ export async function POST(
       return NextResponse.json({ error: 'Fleet hex must belong to the selected territory' }, { status: 400 });
     }
 
-    const inferredZone: WaterZoneType =
-      body.waterZoneType === 'river' || body.waterZoneType === 'coast' || body.waterZoneType === 'ocean'
-        ? body.waterZoneType
-        : locationTerritory.hasSeaAccess
-          ? 'coast'
-          : 'river';
+    const inferredZone = body.waterZoneType ?? (locationTerritory.hasSeaAccess ? 'coast' : 'river');
 
     if (inferredZone === 'river' && !locationTerritory.hasRiverAccess) {
       return NextResponse.json({ error: 'River fleets require river access' }, { status: 400 });
@@ -197,6 +200,8 @@ export async function POST(
         .where(and(
           eq(settlements.id, body.homeSettlementId),
           eq(settlements.realmId, realmId),
+          exists(db.select({ id: territories.id }).from(territories)
+            .where(and(eq(territories.id, settlements.territoryId), eq(territories.gameId, gameId)))),
         ))
         .get();
 
@@ -258,8 +263,6 @@ export async function POST(
       waterZoneType: inferredZone,
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

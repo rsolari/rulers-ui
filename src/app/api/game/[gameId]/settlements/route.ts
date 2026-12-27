@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db, writeTransaction } from '@/db';
-import { buildings, games, nobles, settlements, territories, troops, siegeUnits } from '@/db/schema';
-import { and, eq, inArray } from 'drizzle-orm';
+import { buildings, games, nobles, realms, settlements, territories, troops, siegeUnits } from '@/db/schema';
+import { and, eq, inArray, isNull, or } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import {
   AuthError,
-  getGmCode,
+  isGameGM,
   requireGM,
   requireGameParticipant,
   requireInitState,
@@ -18,10 +18,30 @@ import { recomputeGameInitState } from '@/lib/game-init-state';
 import { assertNobleCanHoldExclusiveOffice } from '@/lib/game-logic/nobles';
 import { BUILDING_DEFS } from '@/lib/game-logic/constants';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
-import type { SettlementKind, SettlementSize } from '@/types/game';
+import { entityIdSchema, settlementSizeSchema } from '@/lib/world-input-schemas';
+import type { SettlementKind } from '@/types/game';
 
-const deleteSettlementSchema = z.object({
-  settlementId: z.string().min(1, 'settlementId required'),
+const settlementKindSchema = z.enum(['settlement', 'watchtower', 'fort', 'castle']);
+const settlementNameSchema = z.string().trim().min(1, 'Settlement name is required');
+const createSettlementSchema = z.strictObject({
+  territoryId: entityIdSchema,
+  realmId: entityIdSchema.nullish(),
+  hexId: entityIdSchema.nullish(),
+  name: settlementNameSchema,
+  kind: settlementKindSchema.default('settlement'),
+  size: settlementSizeSchema.default('Village'),
+  governingNobleId: entityIdSchema.nullish(),
+});
+const patchSettlementSchema = z.strictObject({
+  settlementId: entityIdSchema,
+  realmId: entityIdSchema.nullish(),
+  name: settlementNameSchema.optional(),
+  kind: settlementKindSchema.optional(),
+  size: settlementSizeSchema.optional(),
+  governingNobleId: entityIdSchema.nullish(),
+});
+const deleteSettlementSchema = z.strictObject({
+  settlementId: entityIdSchema,
 });
 
 type GoverningNobleSummary = {
@@ -30,41 +50,11 @@ type GoverningNobleSummary = {
   gmStatusText: string | null;
 };
 
-const SETTLEMENT_KINDS = new Set<SettlementKind>(['settlement', 'watchtower', 'fort', 'castle']);
-const SETTLEMENT_SIZES = new Set<SettlementSize>(['Village', 'Town', 'City']);
 const STRONGHOLD_BUILDING_TYPE: Record<Exclude<SettlementKind, 'settlement'>, 'Watchtower' | 'Fort' | 'Castle'> = {
   watchtower: 'Watchtower',
   fort: 'Fort',
   castle: 'Castle',
 };
-
-function parseSettlementKind(value: unknown): SettlementKind | null {
-  if (typeof value === 'string' && SETTLEMENT_KINDS.has(value as SettlementKind)) {
-    return value as SettlementKind;
-  }
-
-  return null;
-}
-
-function parseSettlementSize(value: unknown): SettlementSize | null {
-  if (typeof value === 'string' && SETTLEMENT_SIZES.has(value as SettlementSize)) {
-    return value as SettlementSize;
-  }
-
-  return null;
-}
-
-function normalizeSettlementKind(value: unknown): SettlementKind {
-  return parseSettlementKind(value) ?? 'settlement';
-}
-
-function normalizeSettlementSize(value: unknown): SettlementSize {
-  return parseSettlementSize(value) ?? 'Village';
-}
-
-function normalizeOptionalString(value: unknown) {
-  return typeof value === 'string' && value.trim() ? value.trim() : null;
-}
 
 async function getGoverningNobleMap(
   settlementList: Array<{ governingNobleId: string | null }>,
@@ -95,21 +85,16 @@ function attachBuildingsToSettlements(
   settlementList: Array<typeof settlements.$inferSelect>,
   buildingList: Array<typeof buildings.$inferSelect>,
   governingNobleById: Map<string, GoverningNobleSummary>,
-  includeBuildings = true,
 ) {
   return settlementList.map((settlement) => ({
     ...settlement,
     governingNoble: settlement.governingNobleId
       ? governingNobleById.get(settlement.governingNobleId) ?? null
       : null,
-    buildings: includeBuildings
-      ? buildingList.filter((building) => building.settlementId === settlement.id)
-      : [],
-    territoryBuildings: includeBuildings
-      ? buildingList.filter((building) => (
-        !building.settlementId && building.territoryId === settlement.territoryId
-      ))
-      : [],
+    buildings: buildingList.filter((building) => building.settlementId === settlement.id),
+    territoryBuildings: buildingList.filter((building) => (
+      !building.settlementId && building.territoryId === settlement.territoryId
+    )),
   }));
 }
 
@@ -144,7 +129,14 @@ export async function GET(
       const governingNobleById = await getGoverningNobleMap(settList, isGm);
       const territoryIds = [...new Set(settList.map((settlement) => settlement.territoryId))];
       const buildingList = territoryIds.length > 0
-        ? await db.select().from(buildings).where(inArray(buildings.territoryId, territoryIds))
+        ? await db.select().from(buildings).where(isGm
+          ? inArray(buildings.territoryId, territoryIds)
+          : or(
+            inArray(buildings.settlementId, settList.map((settlement) => settlement.id)),
+            and(isNull(buildings.settlementId), inArray(buildings.territoryId, db.select({ id: territories.id })
+              .from(territories)
+              .where(and(eq(territories.gameId, gameId), eq(territories.realmId, realmId))))),
+          ))
         : [];
 
       return NextResponse.json(attachBuildingsToSettlements(settList, buildingList, governingNobleById));
@@ -164,14 +156,21 @@ export async function GET(
 
       const settList = await db.select().from(settlements).where(eq(settlements.territoryId, territoryId));
       const governingNobleById = await getGoverningNobleMap(settList, isGm);
-      const canViewBuildings = isGm || (sessionRealmId !== null && territory.realmId === sessionRealmId);
-      const buildingList = canViewBuildings && settList.length > 0
-        ? await db.select().from(buildings).where(eq(buildings.territoryId, territoryId))
+      const ownedSettlementIds = sessionRealmId
+        ? settList.filter((settlement) => settlement.realmId === sessionRealmId).map((settlement) => settlement.id)
+        : [];
+      const ownTerritory = sessionRealmId !== null && territory.realmId === sessionRealmId;
+      const buildingList = settList.length > 0 && (isGm || ownTerritory || ownedSettlementIds.length > 0)
+        ? await db.select().from(buildings).where(and(
+          eq(buildings.territoryId, territoryId),
+          isGm ? undefined : or(
+            ownTerritory ? isNull(buildings.settlementId) : undefined,
+            ownedSettlementIds.length > 0 ? inArray(buildings.settlementId, ownedSettlementIds) : undefined,
+          ),
+        ))
         : [];
 
-      return NextResponse.json(
-        attachBuildingsToSettlements(settList, buildingList, governingNobleById, canViewBuildings),
-      );
+      return NextResponse.json(attachBuildingsToSettlements(settList, buildingList, governingNobleById));
     }
 
     if (!isGm) {
@@ -203,11 +202,7 @@ export async function POST(
 ) {
   try {
     const { gameId } = await params;
-    const body = await parseJsonBody<Record<string, unknown>>(request);
-
-    if (typeof body.territoryId !== 'string' || !body.territoryId.trim()) {
-      return NextResponse.json({ error: 'territoryId required' }, { status: 400 });
-    }
+    const body = await parseJsonBody(request, createSettlementSchema);
 
     const territory = await db.select().from(territories)
       .where(and(
@@ -225,16 +220,15 @@ export async function POST(
       return NextResponse.json({ error: 'Game not found' }, { status: 404 });
     }
 
-    const gmCode = await getGmCode();
-    const isGM = Boolean(gmCode && gmCode === game.gmCode);
+    const isGM = await isGameGM(gameId);
 
     if (!isGM) {
-      if (typeof body.realmId !== 'string' || !body.realmId.trim()) {
+      const playerRealmId = body.realmId;
+      if (!playerRealmId) {
         return NextResponse.json({ error: 'realmId required' }, { status: 400 });
       }
-      const playerRealmId = body.realmId.trim();
 
-      if (normalizeSettlementKind(body.kind) !== 'settlement') {
+      if (body.kind !== 'settlement') {
         return NextResponse.json({ error: 'Only the GM can place forts, castles, and watchtowers' }, { status: 403 });
       }
 
@@ -261,12 +255,12 @@ export async function POST(
       }
     }
 
-    const requestedRealmId = typeof body.realmId === 'string' && body.realmId.trim()
-      ? body.realmId.trim()
-      : null;
-    const requestedHexId = typeof body.hexId === 'string' && body.hexId.trim()
-      ? body.hexId.trim()
-      : null;
+    const realmId = body.realmId ?? territory.realmId;
+    if (isGM && realmId && !await db.select({ id: realms.id }).from(realms)
+      .where(and(eq(realms.id, realmId), eq(realms.gameId, gameId))).get()) {
+      return NextResponse.json({ error: 'Realm not found' }, { status: 404 });
+    }
+    const requestedHexId = body.hexId;
 
     const requestedHex = requestedHexId
       ? await getLandHexById(db, requestedHexId)
@@ -291,42 +285,22 @@ export async function POST(
       }
     }
 
-    if (body.kind !== undefined && !parseSettlementKind(body.kind)) {
-      return NextResponse.json({ error: 'Settlement kind must be settlement, watchtower, fort, or castle' }, { status: 400 });
-    }
-
-    if (body.size !== undefined && !parseSettlementSize(body.size)) {
-      return NextResponse.json({ error: 'Settlement size must be Village, Town, or City' }, { status: 400 });
-    }
-
     const hexId = requestedHex?.id ?? await getAvailableSettlementHexId(db, territory.id);
-    const kind = normalizeSettlementKind(body.kind);
-    const size = normalizeSettlementSize(body.size);
-    const name = normalizeOptionalString(body.name);
-    const governingNobleId = normalizeOptionalString(body.governingNobleId);
-
-    if (!name) {
-      return NextResponse.json({ error: 'Settlement name is required' }, { status: 400 });
-    }
-
-    if (!isGM && size !== 'Town') {
-      return NextResponse.json({ error: 'Players can only place a Town' }, { status: 403 });
-    }
+    const { kind, size, name, governingNobleId = null } = body;
 
     if (kind === 'watchtower' && governingNobleId) {
       return NextResponse.json({ error: 'Watchtowers cannot be assigned a governing noble' }, { status: 400 });
     }
 
     if (governingNobleId) {
-      const governingRealmId = requestedRealmId ?? territory.realmId;
-      if (!governingRealmId) {
+      if (!realmId) {
         return NextResponse.json({ error: 'Settlement has no realm to assign a governor' }, { status: 400 });
       }
 
       const governingNoble = await db.select().from(nobles)
         .where(and(
           eq(nobles.id, governingNobleId),
-          eq(nobles.realmId, governingRealmId),
+          eq(nobles.realmId, realmId),
         ))
         .get();
 
@@ -334,24 +308,25 @@ export async function POST(
         return NextResponse.json({ error: 'Governing noble not found for this realm' }, { status: 404 });
       }
 
-      assertNobleCanHoldExclusiveOffice(db, governingNoble, governingRealmId, 'the governorship');
+      assertNobleCanHoldExclusiveOffice(db, governingNoble, realmId, 'the governorship');
     }
 
     const id = uuid();
-    await db.insert(settlements).values({
+    const created = {
       id,
       territoryId: territory.id,
       hexId,
-      realmId: requestedRealmId ?? territory.realmId,
+      realmId,
       name,
       kind,
-      size: kind === 'settlement' ? size : 'Village',
-      governingNobleId: kind === 'watchtower' ? null : governingNobleId,
-    });
+      size: kind === 'settlement' ? size : 'Village' as const,
+      governingNobleId,
+    };
+    await db.insert(settlements).values(created);
 
     await recomputeGameInitState(gameId);
 
-    return NextResponse.json({ id, ...body, name, kind, size: kind === 'settlement' ? size : 'Village' });
+    return NextResponse.json(created);
   } catch (error) {
     return handleApiError(error);
   }
@@ -363,12 +338,8 @@ export async function PATCH(
 ) {
   try {
     const { gameId } = await params;
-    const body = await parseJsonBody<Record<string, unknown>>(request);
-
-    if (typeof body.settlementId !== 'string' || !body.settlementId.trim()) {
-      return NextResponse.json({ error: 'settlementId required' }, { status: 400 });
-    }
-    const settlementId = body.settlementId.trim();
+    const body = await parseJsonBody(request, patchSettlementSchema);
+    const { settlementId } = body;
 
     const settlement = await db.select().from(settlements)
       .where(eq(settlements.id, settlementId))
@@ -395,8 +366,7 @@ export async function PATCH(
       return NextResponse.json({ error: 'Game not found' }, { status: 404 });
     }
 
-    const gmCode = await getGmCode();
-    const isGM = Boolean(gmCode && gmCode === game.gmCode);
+    const isGM = await isGameGM(gameId);
 
     if (!isGM) {
       // Players can only rename their own settlements during setup
@@ -417,35 +387,22 @@ export async function PATCH(
       }
     }
 
-    const updates: Record<string, unknown> = {};
-    if (body.name !== undefined) {
-      const nextName = normalizeOptionalString(body.name);
-      if (!nextName) {
-        return NextResponse.json({ error: 'Settlement name is required' }, { status: 400 });
-      }
-      updates.name = nextName;
-    }
-    if (body.size !== undefined) {
-      const nextSize = parseSettlementSize(body.size);
-      if (!nextSize) {
-        return NextResponse.json({ error: 'Settlement size must be Village, Town, or City' }, { status: 400 });
-      }
-      updates.size = nextSize;
-    }
-    const nextRealmId = body.realmId === undefined
-      ? undefined
-      : (typeof body.realmId === 'string' && body.realmId.trim() ? body.realmId.trim() : null);
+    const updates: Partial<typeof settlements.$inferInsert> = {};
+    if (body.name !== undefined) updates.name = body.name;
+    if (body.size !== undefined) updates.size = body.size;
+    const nextRealmId = body.realmId;
     const changesRealm = nextRealmId !== undefined && nextRealmId !== settlement.realmId;
+    if (changesRealm && nextRealmId && !await db.select({ id: realms.id }).from(realms)
+      .where(and(eq(realms.id, nextRealmId), eq(realms.gameId, gameId))).get()) {
+      return NextResponse.json({ error: 'Realm not found' }, { status: 404 });
+    }
     if (changesRealm) {
       updates.realmId = nextRealmId;
       updates.isCapital = false;
       updates.governingNobleId = null;
     }
     if (body.kind !== undefined) {
-      const nextKind = parseSettlementKind(body.kind);
-      if (!nextKind) {
-        return NextResponse.json({ error: 'Settlement kind must be settlement, watchtower, fort, or castle' }, { status: 400 });
-      }
+      const nextKind = body.kind;
 
       if (
         settlement.kind !== 'settlement'
@@ -468,15 +425,13 @@ export async function PATCH(
           updates.governingNobleId = null;
         }
       } else if (settlement.kind !== 'settlement') {
-        updates.size = normalizeSettlementSize(body.size);
+        updates.size = body.size ?? 'Village';
       }
     }
     if (body.governingNobleId !== undefined) {
-      const governingNobleId = typeof body.governingNobleId === 'string' && body.governingNobleId.trim()
-        ? body.governingNobleId.trim()
-        : null;
+      const { governingNobleId } = body;
       const governingRealmId = nextRealmId === undefined ? settlement.realmId : nextRealmId;
-      const effectiveKind = (updates.kind as SettlementKind | undefined) ?? settlement.kind;
+      const effectiveKind = updates.kind ?? settlement.kind;
 
       if (effectiveKind === 'watchtower' && governingNobleId) {
         return NextResponse.json({ error: 'Watchtowers cannot be assigned a governing noble' }, { status: 400 });

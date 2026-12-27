@@ -1,128 +1,120 @@
 import { z } from 'zod';
-import { resolveSessionFromCookies } from '@/lib/auth';
+import { requireAuthenticatedSession } from '@/lib/auth';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { buildSystemPrompt } from '@/lib/rules-chat';
+import { RULES_CHAT_MAX_MESSAGES, RULES_CHAT_MAX_MESSAGE_LENGTH } from '@/lib/rules-chat-limits';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const MODEL = 'google/gemini-2.5-flash';
-const MAX_TURNS = 40;
+const MAX_BODY_BYTES = 1024 * 1024;
 const UPSTREAM_TIMEOUT_MS = 30_000;
+const WINDOW_MS = 60_000;
+const REQUESTS_PER_GAME = 12;
+const REQUESTS_PER_PROCESS = 120;
+let limitWindow = 0;
+let requestCount = 0;
+const requestsByGame = new Map<string, number>();
 
-const ChatMessageSchema = z.object({
-  role: z.enum(['user', 'assistant']),
-  content: z.string().trim().min(1).max(4000),
-});
-
-const RulesChatRequestSchema = z.object({
-  messages: z.array(ChatMessageSchema).min(1).max(60),
+const chatRequestSchema = z.strictObject({
+  messages: z.array(z.strictObject({
+    role: z.enum(['user', 'assistant']),
+    content: z.string().trim().min(1).max(RULES_CHAT_MAX_MESSAGE_LENGTH),
+  })).min(1).max(RULES_CHAT_MAX_MESSAGES).refine(
+    (messages) => messages.at(-1)?.role === 'user',
+    'The last message must be from the user',
+  ),
 });
 
 export async function POST(request: Request) {
-  const session = await resolveSessionFromCookies();
-  if (session.role !== 'gm' && session.role !== 'player') {
-    return Response.json({ error: 'Authentication required' }, { status: 401 });
-  }
-
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
-    return Response.json({ error: 'OPENROUTER_API_KEY is not configured' }, { status: 500 });
-  }
-
-  let rawBody: unknown;
   try {
-    rawBody = await request.json();
-  } catch {
-    return Response.json({ error: 'Invalid JSON' }, { status: 400 });
-  }
+    const { gameId } = await requireAuthenticatedSession();
+    const { messages } = await parseJsonBody(request, chatRequestSchema, MAX_BODY_BYTES);
+    const apiKey = process.env.OPENROUTER_API_KEY;
+    if (!apiKey) return Response.json({ error: 'Rules advisor is unavailable' }, { status: 503 });
 
-  const parsed = RulesChatRequestSchema.safeParse(rawBody);
-  if (!parsed.success) {
-    return Response.json({ error: 'Invalid request body' }, { status: 400 });
-  }
-
-  const trimmed = parsed.data.messages.slice(-MAX_TURNS);
-  const systemPrompt = buildSystemPrompt();
-
-  let openRouterResponse: Response;
-  try {
-    openRouterResponse = await fetch(OPENROUTER_URL, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        stream: true,
-        max_tokens: 1024,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          ...trimmed,
-        ],
-      }),
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-    });
-  } catch {
-    return Response.json({ error: 'Rules advisor service error' }, { status: 502 });
-  }
-
-  if (!openRouterResponse.ok || !openRouterResponse.body) {
-    return Response.json({ error: 'Rules advisor service error' }, { status: 502 });
-  }
-
-  const reader = openRouterResponse.body.getReader();
-  const decoder = new TextDecoder();
-  const encoder = new TextEncoder();
-  let buffer = '';
-
-  const processLine = (
-    rawLine: string,
-    controller: ReadableStreamDefaultController<Uint8Array>,
-  ) => {
-    const line = rawLine.trimEnd();
-    if (!line.startsWith('data: ')) return;
-    const data = line.slice(6);
-    if (data === '[DONE]') return;
-
-    try {
-      const parsedChunk = JSON.parse(data);
-      const text = parsedChunk.choices?.[0]?.delta?.content;
-      if (typeof text === 'string' && text.length > 0) {
-        controller.enqueue(encoder.encode(text));
-      }
-    } catch {
-      // skip malformed SSE chunks
+    // Process-local limits for the single Node server; no client-supplied identifiers.
+    const window = Math.floor(Date.now() / WINDOW_MS);
+    if (window !== limitWindow) {
+      limitWindow = window;
+      requestCount = 0;
+      requestsByGame.clear();
     }
-  };
+    const gameRequests = requestsByGame.get(gameId) ?? 0;
+    if (gameRequests >= REQUESTS_PER_GAME || requestCount >= REQUESTS_PER_PROCESS) {
+      return Response.json({ error: 'Rules advisor request limit reached' }, {
+        status: 429,
+        headers: { 'Retry-After': String(Math.ceil(((window + 1) * WINDOW_MS - Date.now()) / 1000)) },
+      });
+    }
+    requestsByGame.set(gameId, gameRequests + 1);
+    requestCount++;
 
-  const readable = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      const { done, value } = await reader.read();
-      if (done) {
-        buffer += decoder.decode();
-        if (buffer.length > 0) {
-          for (const line of buffer.split('\n')) {
-            processLine(line, controller);
-          }
-          buffer = '';
+    const systemPrompt = buildSystemPrompt();
+    let upstream: Response;
+    try {
+      upstream = await fetch(OPENROUTER_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: MODEL,
+          stream: true,
+          max_tokens: 1024,
+          messages: [{ role: 'system', content: systemPrompt }, ...messages],
+        }),
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
+      });
+    } catch {
+      return Response.json({ error: 'Rules advisor service error' }, { status: 502 });
+    }
+
+    if (!upstream.ok || !upstream.body) {
+      await upstream.body?.cancel();
+      return Response.json({ error: 'Rules advisor service error' }, { status: 502 });
+    }
+
+    const decoder = new TextDecoder();
+    const encoder = new TextEncoder();
+    let pending = '';
+    let data: string[] = [];
+    function emitEvent(controller: TransformStreamDefaultController<Uint8Array>) {
+      if (data.length === 0) return false;
+      const event = data.join('\n');
+      data = [];
+      if (event === '[DONE]') {
+        controller.terminate();
+        return true;
+      }
+      const chunk = JSON.parse(event);
+      if (chunk.error) throw new Error('Rules advisor service error');
+      const text = chunk.choices?.[0]?.delta?.content;
+      if (typeof text === 'string' && text) controller.enqueue(encoder.encode(text));
+      return false;
+    }
+
+    const body = upstream.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        pending += decoder.decode(chunk, { stream: true });
+        const lines = pending.split(/\r?\n/);
+        pending = lines.pop() ?? '';
+        for (const line of lines) {
+          if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+          else if (line === '' && emitEvent(controller)) return;
         }
-        controller.close();
-        return;
-      }
+      },
+      flush(controller) {
+        pending += decoder.decode();
+        if (pending.startsWith('data:')) data.push(pending.slice(5).replace(/^ /, '').trimEnd());
+        emitEvent(controller);
+      },
+    }));
 
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        processLine(line, controller);
-      }
-    },
-  });
-
-  return new Response(readable, {
-    headers: {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'no-cache',
-    },
-  });
+    return new Response(body, {
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch (error) {
+    return handleApiError(error);
+  }
 }

@@ -1,44 +1,15 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
-import { requireRealmOwner, resolveSessionFromCookies } from '@/lib/auth';
+import { AuthError } from '@/lib/auth';
 import { getEconomyProjection } from '@/lib/economy-service';
+import { createRouteHandler } from '@/lib/route-handler';
+import { parseTurnQuery, realmQuerySchema, requireTurnRealm, requireTurnSession } from '../../turn/request';
 
-export async function GET(
-  request: Request,
-  { params }: { params: Promise<{ gameId: string }> }
-) {
-  try {
-    const { gameId } = await params;
-    const url = new URL(request.url);
-    const session = await resolveSessionFromCookies();
-    const requestedRealmId = url.searchParams.get('realmId');
-    const effectiveRealmId = session.gameId === gameId && session.role === 'player'
-      ? session.realmId
-      : requestedRealmId;
-
-    if (session.gameId === gameId && session.role === 'player' && !effectiveRealmId) {
-      return NextResponse.json({ error: 'Realm access required' }, { status: 403 });
-    }
-
-    if (!effectiveRealmId) {
-      return NextResponse.json({ error: 'realmId required' }, { status: 400 });
-    }
-
-    await requireRealmOwner(gameId, effectiveRealmId);
-
-    const result = getEconomyProjection(gameId, effectiveRealmId);
-    if (!result) {
-      return NextResponse.json({ error: 'Game not found' }, { status: 404 });
-    }
-
-    if (!result.projection) {
-      return NextResponse.json({ error: 'Realm not found' }, { status: 404 });
-    }
-
-    return NextResponse.json(result.projection);
-  } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
-  }
-}
+export const GET = createRouteHandler<{ gameId: string }>(async (request, { params: { gameId } }) => {
+  const session = await requireTurnSession(gameId);
+  const { realmId: requestedRealmId } = parseTurnQuery(request, realmQuerySchema);
+  const realmId = await requireTurnRealm(gameId, session, session.role === 'gm' ? requestedRealmId : undefined);
+  const result = getEconomyProjection(gameId, realmId);
+  if (!result) throw new AuthError('Game not found', 404);
+  if (!result.projection) throw new AuthError('Realm not found', 404);
+  return NextResponse.json(result.projection);
+});

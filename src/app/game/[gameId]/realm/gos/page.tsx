@@ -404,28 +404,29 @@ export default function GOSPage() {
                 ))}
               </div>
 
-              {/* Assets toggle */}
-              <div className="pt-2 border-t border-card-border">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void toggleAssets(gos.id)}
-                >
-                  {expandedGosId === gos.id ? 'Hide Assets' : 'View Assets & Income'}
-                </Button>
+              {(isGM || (role === 'player' && sessionRealmId === gos.realmId)) && (
+                <div className="pt-2 border-t border-card-border">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void toggleAssets(gos.id)}
+                  >
+                    {expandedGosId === gos.id ? 'Hide Assets' : 'View Assets & Income'}
+                  </Button>
 
-                {expandedGosId === gos.id && (
-                  <div className="mt-3 space-y-4">
-                    {assetsLoading ? (
-                      <p className="text-sm text-ink-300">Loading assets...</p>
-                    ) : assets ? (
-                      <GOSAssetsPanel assets={assets} />
-                    ) : (
-                      <p className="text-sm text-ink-300">Failed to load assets.</p>
-                    )}
-                  </div>
-                )}
-              </div>
+                  {expandedGosId === gos.id && (
+                    <div className="mt-3 space-y-4">
+                      {assetsLoading ? (
+                        <p className="text-sm text-ink-300">Loading assets...</p>
+                      ) : assets ? (
+                        <GOSAssetsPanel assets={assets} />
+                      ) : (
+                        <p className="text-sm text-ink-300">Failed to load assets.</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
         ))}

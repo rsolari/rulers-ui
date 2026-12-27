@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import type { DatabaseExecutor } from '@/db';
-import { nobles, nobleTitles, realms, settlements, armies, fleets, guildsOrdersSocieties } from '@/db/schema';
+import { nobles, nobleTitles, realms, settlements, armies, fleets, guildsOrdersSocieties, territories } from '@/db/schema';
 import type { EstateLevel, GovernanceState, Season, SettlementSize } from '@/types/game';
 import {
   GovernanceError,
@@ -72,7 +72,9 @@ function resolveRulerVacancy(
   });
 
   if (realm.governmentType === 'Monarch' && realm.heirNobleId) {
-    const heir = database.select().from(nobles).where(eq(nobles.id, realm.heirNobleId)).get();
+    const heir = database.select().from(nobles)
+      .where(and(eq(nobles.id, realm.heirNobleId), eq(nobles.realmId, realm.id)))
+      .get();
 
     if (heir && heir.isAlive && !heir.isPrisoner) {
       database.update(realms)
@@ -86,6 +88,8 @@ function resolveRulerVacancy(
         .run();
 
       revokeTitles(database, {
+        gameId: input.gameId,
+        realmId: input.realmId,
         type: 'heir_designation',
         year: input.year,
         season: input.season,
@@ -120,6 +124,8 @@ function resolveRulerVacancy(
     .run();
 
   revokeTitles(database, {
+    gameId: input.gameId,
+    realmId: input.realmId,
     type: 'heir_designation',
     year: input.year,
     season: input.season,
@@ -182,6 +188,8 @@ export function designateHeir(
   assertRealmNotFallen(realm);
 
   revokeTitles(database, {
+    gameId: input.gameId,
+    realmId: input.realmId,
     type: 'heir_designation',
     year: input.year,
     season: input.season,
@@ -253,7 +261,10 @@ export function assignSettlementGovernor(
     grievanceNobleId?: string | null;
   },
 ) {
-  const settlement = database.select().from(settlements).where(eq(settlements.id, input.settlementId)).get();
+  const settlement = database.select({ settlement: settlements }).from(settlements)
+    .innerJoin(territories, eq(territories.id, settlements.territoryId))
+    .where(and(eq(settlements.id, input.settlementId), eq(territories.gameId, input.gameId)))
+    .get()?.settlement;
 
   if (!settlement || !settlement.realmId) {
     throw new GovernanceError('Settlement not found', 404);
@@ -265,8 +276,10 @@ export function assignSettlementGovernor(
 
   const realm = requireRealm(database, input.gameId, settlement.realmId);
   assertRealmNotFallen(realm);
+  if (input.grievanceNobleId) requireRealmNoble(database, settlement.realmId, input.grievanceNobleId);
 
   revokeTitles(database, {
+    gameId: input.gameId,
     type: 'settlement_governor',
     settlementId: settlement.id,
     year: input.year,
@@ -363,6 +376,7 @@ export function assignArmyGeneral(
   assertRealmNotFallen(realm);
 
   revokeTitles(database, {
+    gameId: input.gameId,
     type: 'army_general',
     armyId: army.id,
     year: input.year,
@@ -439,6 +453,7 @@ export function assignFleetAdmiral(
   assertRealmNotFallen(realm);
 
   revokeTitles(database, {
+    gameId: input.gameId,
     type: 'fleet_admiral',
     fleetId: fleet.id,
     year: input.year,
@@ -515,6 +530,7 @@ export function assignGosLeader(
   assertRealmNotFallen(realm);
 
   revokeTitles(database, {
+    gameId: input.gameId,
     type: 'gos_leader',
     gosId: gos.id,
     year: input.year,
@@ -586,11 +602,11 @@ export function captureNoble(
   requireRealm(database, input.gameId, input.captorRealmId);
   const wasRuler = realm.rulerNobleId === noble.id;
 
-  clearNobleOffices(database, noble.id);
-  revokeTitles(database, { nobleId: noble.id, type: 'settlement_governor', year: input.year, season: input.season });
-  revokeTitles(database, { nobleId: noble.id, type: 'army_general', year: input.year, season: input.season });
-  revokeTitles(database, { nobleId: noble.id, type: 'gos_leader', year: input.year, season: input.season });
-  revokeTitles(database, { nobleId: noble.id, type: 'heir_designation', year: input.year, season: input.season });
+  clearNobleOffices(database, noble);
+  revokeTitles(database, { gameId: input.gameId, nobleId: noble.id, type: 'settlement_governor', year: input.year, season: input.season });
+  revokeTitles(database, { gameId: input.gameId, nobleId: noble.id, type: 'army_general', year: input.year, season: input.season });
+  revokeTitles(database, { gameId: input.gameId, nobleId: noble.id, type: 'gos_leader', year: input.year, season: input.season });
+  revokeTitles(database, { gameId: input.gameId, nobleId: noble.id, type: 'heir_designation', year: input.year, season: input.season });
 
   database.update(nobles)
     .set({
@@ -679,14 +695,14 @@ export function recordNobleDeath(
   const realm = requireRealm(database, input.gameId, noble.realmId);
   const wasRuler = realm.rulerNobleId === noble.id;
 
-  clearNobleOffices(database, noble.id);
+  clearNobleOffices(database, noble);
   database.update(nobleTitles)
     .set({
       isActive: false,
       revokedYear: input.year,
       revokedSeason: input.season,
     })
-    .where(and(eq(nobleTitles.nobleId, noble.id), eq(nobleTitles.isActive, true)))
+    .where(and(eq(nobleTitles.gameId, input.gameId), eq(nobleTitles.nobleId, noble.id), eq(nobleTitles.isActive, true)))
     .run();
 
   database.update(nobles)
@@ -766,6 +782,8 @@ export function resolveSuccession(
   }
 
   revokeTitles(database, {
+    gameId: input.gameId,
+    realmId: input.realmId,
     type: 'heir_designation',
     year: input.year,
     season: input.season,
@@ -838,7 +856,7 @@ export function markRealmFallen(
       revokedYear: input.year,
       revokedSeason: input.season,
     })
-    .where(and(eq(nobleTitles.realmId, input.realmId), eq(nobleTitles.isActive, true)))
+    .where(and(eq(nobleTitles.gameId, input.gameId), eq(nobleTitles.realmId, input.realmId), eq(nobleTitles.isActive, true)))
     .run();
 
   database.update(nobles)

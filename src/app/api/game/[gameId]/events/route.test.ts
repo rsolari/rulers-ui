@@ -66,7 +66,10 @@ describe('GET /api/game/[gameId]/events', () => {
       isGm: false,
       realmId: 'realm-1',
     });
-    mocks.selectOrderBy.mockResolvedValue([{ id: 'event-1', realmId: 'realm-1' }]);
+    mocks.selectOrderBy.mockResolvedValue([{
+      id: 'event-1', realmId: 'realm-1', description: 'Harvest failed',
+      payload: '{"gmNotes":"Private notes"}', mechanicalEffect: 'Private calculations',
+    }]);
 
     const response = await GET(new Request('http://localhost/api/game/game-1/events'), {
       params: Promise.resolve({ gameId: 'game-1' }),
@@ -74,7 +77,9 @@ describe('GET /api/game/[gameId]/events', () => {
 
     expect(mocks.requireGameParticipant).toHaveBeenCalledWith('game-1');
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual([{ id: 'event-1', realmId: 'realm-1' }]);
+    await expect(response.json()).resolves.toEqual([{
+      id: 'event-1', realmId: 'realm-1', description: 'Harvest failed',
+    }]);
   });
 });
 

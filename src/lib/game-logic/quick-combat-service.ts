@@ -210,9 +210,11 @@ export function createQuickCombatService(
         })
           .from(settlements)
           .innerJoin(territories, eq(settlements.territoryId, territories.id))
+          .leftJoin(realms, eq(settlements.realmId, realms.id))
           .where(and(
             eq(settlements.id, input.defenderSettlementId),
             eq(territories.gameId, gameId),
+            or(isNull(settlements.realmId), eq(realms.gameId, gameId)),
           ))
           .get()
         : null;
@@ -249,9 +251,10 @@ export function createQuickCombatService(
           eq(troops.armyId, defenderArmy.id),
           eq(troops.realmId, defenderArmy.realmId),
         )).all()
-        : defenderSettlement
+        : defenderSettlement?.realmId
           ? tx.select().from(troops).where(and(
             eq(troops.garrisonSettlementId, defenderSettlement.id),
+            eq(troops.realmId, defenderSettlement.realmId),
             isNull(troops.armyId),
           )).all()
           : [];
@@ -266,9 +269,15 @@ export function createQuickCombatService(
       const defenderBuildingTypes = defenderSettlement
         ? tx.select({ type: buildings.type })
           .from(buildings)
-          .where(or(
-            eq(buildings.settlementId, defenderSettlement.id),
-            eq(buildings.territoryId, defenderSettlement.territoryId),
+          .leftJoin(settlements, eq(buildings.settlementId, settlements.id))
+          .leftJoin(territories, eq(territories.id, settlements.territoryId))
+          .where(and(
+            or(
+              eq(buildings.settlementId, defenderSettlement.id),
+              eq(buildings.territoryId, defenderSettlement.territoryId),
+            ),
+            or(isNull(buildings.territoryId), eq(buildings.territoryId, defenderSettlement.territoryId)),
+            or(isNull(buildings.settlementId), eq(territories.gameId, gameId)),
           ))
           .all()
           .map((building) => building.type as BuildingType)

@@ -7,11 +7,11 @@ import { gameMaps, mapHexes, mapLandmarks } from '@/db/schema';
 import { requireGM, requireGameParticipant } from '@/lib/auth';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 
-const createLandmarkSchema = z.object({
+const createLandmarkSchema = z.strictObject({
   hexId: z.string().min(1),
-  name: z.string().trim().min(1),
-  kind: z.string().trim().min(1),
-  description: z.string().nullable().optional(),
+  name: z.string().trim().min(1).max(120),
+  kind: z.string().trim().min(1).max(80),
+  description: z.string().max(4000).nullable().optional(),
 });
 
 export async function GET(
@@ -22,7 +22,7 @@ export async function GET(
     const { gameId } = await params;
     await requireGameParticipant(gameId);
     const url = new URL(request.url);
-    const hexId = url.searchParams.get('hexId');
+    const hexId = z.string().min(1).nullable().parse(url.searchParams.get('hexId'));
 
     const landmarks = hexId
       ? await db.select().from(mapLandmarks).where(and(

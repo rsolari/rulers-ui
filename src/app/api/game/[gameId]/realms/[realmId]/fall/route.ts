@@ -1,8 +1,16 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { z } from 'zod';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { requireGM } from '@/lib/auth';
 import { markRealmFallen } from '@/lib/game-logic/governance';
+
+import { datedNotesSchema, optionalIdSchema } from '../../../governance/schemas';
+
+const fallSchema = datedNotesSchema.extend({
+  survivingRulerNobleId: optionalIdSchema,
+  treasuryEscapePercent: z.number().nullish().transform((value) => value ?? undefined),
+});
 
 export async function POST(
   request: Request,
@@ -10,8 +18,8 @@ export async function POST(
 ) {
   try {
     const { gameId, realmId } = await params;
-    const body = await request.json();
     await requireGM(gameId);
+    const body = await parseJsonBody(request, fallSchema);
 
     db.transaction((tx) => markRealmFallen(tx, {
       gameId,
@@ -28,8 +36,6 @@ export async function POST(
       governanceState: 'realm_fallen',
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

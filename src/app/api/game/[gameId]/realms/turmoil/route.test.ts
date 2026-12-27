@@ -32,7 +32,7 @@ it('preserves independent turmoil sources and clears capital status only on owne
     migrateDatabase(sqlite);
     const db = drizzle(sqlite, { schema });
     database.current = db;
-    db.insert(schema.games).values({ id: 'game', name: 'Game', gmCode: 'gm', playerCode: 'player' }).run();
+    db.insert(schema.games).values({ id: 'game', name: 'Game', gmCode: 'gm' }).run();
     db.insert(schema.realms).values([
       { id: 'origin', gameId: 'game', name: 'Origin', governmentType: 'Monarch' },
       { id: 'target', gameId: 'game', name: 'Target', governmentType: 'Monarch' },

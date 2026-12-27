@@ -1,4 +1,4 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { handleApiError } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { playerSlots, realms, territories } from '@/db/schema';
@@ -34,8 +34,6 @@ export async function GET(
       missingRequirements: setupStatusBySlotId.get(slot.id)?.missingRequirements ?? [],
     })));
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

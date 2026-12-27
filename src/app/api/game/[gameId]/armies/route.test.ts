@@ -96,6 +96,8 @@ describe('/api/game/[gameId]/armies', () => {
     dbMocks.select.mockImplementation(() => ({ from: dbMocks.from }));
     dbMocks.updateSet.mockImplementation(() => ({ where: dbMocks.updateWhere }));
     dbMocks.update.mockImplementation(() => ({ set: dbMocks.updateSet }));
+    dbMocks.insertValues.mockReturnValue({ run: vi.fn() });
+    dbMocks.updateWhere.mockReturnValue({ run: vi.fn() });
   });
 
   it('returns troop recruitment availability derived from the shared rules service', async () => {
@@ -120,12 +122,7 @@ describe('/api/game/[gameId]/armies', () => {
       .mockResolvedValueOnce([
         { id: 'settlement-1' },
       ]);
-    const where = vi.fn()
-      .mockReturnValueOnce({ all: dbAll })
-      .mockReturnValueOnce({ all: dbAll })
-      .mockReturnValueOnce({ all: dbAll })
-      .mockReturnValueOnce({ all: dbAll })
-      .mockReturnValueOnce({ all: dbAll });
+    const where = vi.fn(() => ({ all: dbAll, get: dbMocks.dbGet }));
     const from = vi.fn(() => ({ where }));
 
     dbMocks.db.select.mockReturnValue({ from });
@@ -334,7 +331,7 @@ describe('/api/game/[gameId]/armies', () => {
     });
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: 'Army name is required' });
+    await expect(response.json()).resolves.toMatchObject({ error: 'Army name is required', code: 'validation_error' });
     expect(authMocks.requireOwnedRealmAccess).not.toHaveBeenCalled();
     expect(dbMocks.insertValues).not.toHaveBeenCalled();
   });
@@ -352,8 +349,9 @@ describe('/api/game/[gameId]/armies', () => {
     });
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({
+    await expect(response.json()).resolves.toMatchObject({
       error: 'Select at least one existing troop to form an army',
+      code: 'validation_error',
     });
     expect(authMocks.requireOwnedRealmAccess).not.toHaveBeenCalled();
     expect(dbMocks.insertValues).not.toHaveBeenCalled();

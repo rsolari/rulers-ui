@@ -1,5 +1,7 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
+import { entityIdSchema, resourceRaritySchema, resourceTypeSchema, settlementSizeSchema } from '@/lib/world-input-schemas';
 import { and, eq } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { db } from '@/db';
@@ -7,23 +9,20 @@ import { buildings, playerSlots, resourceSites, settlements, territories } from 
 import { generateGameCode, requireGM, requireInitState } from '@/lib/auth';
 import { isSettlementHexAvailable } from '@/lib/game-logic/maps';
 import { getStartingSettlementFortifications } from '@/lib/game-logic/starting-fortifications';
-import type { ResourceRarity, ResourceType, SettlementSize } from '@/types/game';
 
-interface SettlementInput {
-  name: string;
-  hexId: string;
-  size: SettlementSize;
-  resource?: {
-    resourceType: ResourceType;
-    rarity: ResourceRarity;
-  };
-}
-
-interface PrepareRealmSlotBody {
-  territoryId: string;
-  displayName?: string;
-  settlements?: SettlementInput[];
-}
+const prepareRealmSlotSchema = z.strictObject({
+  territoryId: entityIdSchema,
+  displayName: z.string().optional(),
+  settlements: z.array(z.strictObject({
+    name: z.string().trim().min(1, 'Settlement name is required'),
+    hexId: entityIdSchema,
+    size: settlementSizeSchema.default('Village'),
+    resource: z.strictObject({
+      resourceType: resourceTypeSchema,
+      rarity: resourceRaritySchema.default('Common'),
+    }).optional(),
+  })).default([]),
+});
 
 export async function POST(
   request: Request,
@@ -34,11 +33,7 @@ export async function POST(
     await requireGM(gameId);
     await requireInitState(gameId, 'player_invites_open', 'parallel_final_setup');
 
-    const body = await request.json() as PrepareRealmSlotBody;
-
-    if (!body.territoryId) {
-      return NextResponse.json({ error: 'territoryId is required' }, { status: 400 });
-    }
+    const body = await parseJsonBody(request, prepareRealmSlotSchema);
 
     const territory = await db.select().from(territories)
       .where(and(
@@ -49,6 +44,10 @@ export async function POST(
 
     if (!territory) {
       return NextResponse.json({ error: 'Territory not found' }, { status: 404 });
+    }
+
+    if (territory.realmId) {
+      return NextResponse.json({ error: 'Territory already belongs to a realm' }, { status: 409 });
     }
 
     // Check territory isn't already assigned to a player slot
@@ -64,14 +63,10 @@ export async function POST(
     }
 
     // Validate settlement hex placements
-    const settlementInputs = body.settlements ?? [];
+    const settlementInputs = body.settlements;
     const usedHexIds = new Set<string>();
 
     for (const settlement of settlementInputs) {
-      if (!settlement.name?.trim() || !settlement.hexId) {
-        return NextResponse.json({ error: 'Each settlement requires a name and hexId' }, { status: 400 });
-      }
-
       if (usedHexIds.has(settlement.hexId)) {
         return NextResponse.json({ error: 'Settlements cannot share the same hex' }, { status: 400 });
       }
@@ -111,14 +106,14 @@ export async function POST(
       // Create settlements and their resources
       for (const input of settlementInputs) {
         const settlementId = uuid();
-        const size = input.size || 'Village';
+        const { size } = input;
 
         tx.insert(settlements).values({
           id: settlementId,
           territoryId: body.territoryId,
           hexId: input.hexId,
           realmId: null,
-          name: input.name.trim(),
+          name: input.name,
           size,
         }).run();
 
@@ -143,7 +138,7 @@ export async function POST(
             territoryId: body.territoryId,
             settlementId,
             resourceType: input.resource.resourceType,
-            rarity: input.resource.rarity || 'Common',
+            rarity: input.resource.rarity,
           }).run();
         }
       }
@@ -157,8 +152,6 @@ export async function POST(
       settlementCount: settlementInputs.length,
     }, { status: 201 });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

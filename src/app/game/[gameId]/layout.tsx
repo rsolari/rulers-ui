@@ -19,25 +19,28 @@ export default function GameLayout({ children }: { children: React.ReactNode }) 
   const pathname = usePathname();
   const gameId = params.gameId as string;
   const [game, setGame] = useState<GameInfo | null>(null);
+  const isJoinPage = pathname === `/game/${gameId}`;
 
   useEffect(() => {
-    fetch(`/api/game/${gameId}`)
+    if (isJoinPage) return;
+    const controller = new AbortController();
+    fetch(`/api/game/${gameId}`, { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
-      .then(setGame)
+      .then((nextGame) => {
+        if (!controller.signal.aborted) setGame(nextGame);
+      })
       .catch(() => {});
-  }, [gameId]);
+    return () => controller.abort();
+  }, [gameId, isJoinPage]);
 
   // Scroll to top on page navigation so breadcrumbs aren't hidden behind sticky nav
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [pathname]);
 
-  // Don't show nav on the join/auth page itself
-  const isJoinPage = pathname === `/game/${gameId}`;
-
   return (
     <>
-      {!isJoinPage && game && (
+      {!isJoinPage && game?.id === gameId && (
         <nav className="border-b border-ink-200/20 bg-parchment-100/80 backdrop-blur-sm sticky top-0 z-50">
           <div className="max-w-6xl mx-auto px-6 h-12 flex items-center justify-between">
             <div className="flex items-center gap-4">

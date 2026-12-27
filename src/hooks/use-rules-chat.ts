@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useCallback } from 'react';
+import { RULES_CHAT_MAX_MESSAGES, RULES_CHAT_MAX_MESSAGE_LENGTH } from '@/lib/rules-chat-limits';
 
 export interface ChatMessage {
   id: string;
@@ -43,7 +44,9 @@ export function useRulesChat() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          messages: updatedMessages.map((m) => ({ role: m.role, content: m.content })),
+          messages: updatedMessages.filter((message) => message.content.trim())
+            .slice(-RULES_CHAT_MAX_MESSAGES)
+            .map(({ role, content }) => ({ role, content: content.slice(0, RULES_CHAT_MAX_MESSAGE_LENGTH) })),
         }),
         signal: controller.signal,
       });
@@ -57,18 +60,17 @@ export function useRulesChat() {
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
+      let responseText = '';
 
-      while (true) {
+      for (;;) {
         const { done, value } = await reader.read();
+        const text = done ? decoder.decode() : decoder.decode(value, { stream: true });
+        if (text) {
+          responseText += text;
+          const message = { ...assistantMessage, content: responseText };
+          setMessages((prev) => prev.map((item) => item.id === message.id ? message : item));
+        }
         if (done) break;
-
-        const text = decoder.decode(value, { stream: true });
-        assistantMessage.content += text;
-        setMessages((prev) => {
-          const next = [...prev];
-          next[next.length - 1] = { ...assistantMessage };
-          return next;
-        });
       }
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;

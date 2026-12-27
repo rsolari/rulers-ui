@@ -1,4 +1,4 @@
-import { sqliteTable, sqliteView, text, integer, uniqueIndex, index, primaryKey, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, sqliteView, text, integer, uniqueIndex, index, primaryKey, check, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { relations, sql } from 'drizzle-orm';
 import type {
   ActionAuthorRole,
@@ -56,7 +56,6 @@ export const games = sqliteTable('games', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   gmCode: text('gm_code').unique().notNull(),
-  playerCode: text('player_code').unique().notNull(),
   initState: text('init_state').$type<GameInitState>().default('gm_world_setup').notNull(),
   gmSetupState: text('gm_setup_state').$type<GMSetupState>().default('pending').notNull(),
   currentYear: integer('current_year').default(1).notNull(),
@@ -265,6 +264,19 @@ export const playerSlots = sqliteTable('player_slots', {
   index('player_slots_game_idx').on(table.gameId),
   index('player_slots_realm_idx').on(table.realmId),
 ]));
+
+export const authSessions = sqliteTable('auth_sessions', {
+  tokenDigest: text('token_digest').primaryKey(),
+  gameId: text('game_id').notNull().references(() => games.id, { onDelete: 'cascade' }),
+  role: text('role', { enum: ['gm', 'player'] }).notNull(),
+  slotId: text('slot_id').references(() => playerSlots.id, { onDelete: 'cascade' }),
+  expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+}, (table) => [
+  check('auth_sessions_role_slot_check', sql`(${table.role} = 'gm' AND ${table.slotId} IS NULL) OR (${table.role} = 'player' AND ${table.slotId} IS NOT NULL)`),
+  index('auth_sessions_game_idx').on(table.gameId),
+  index('auth_sessions_slot_idx').on(table.slotId),
+  index('auth_sessions_expiry_idx').on(table.expiresAt),
+]);
 
 export const playerSlotsRelations = relations(playerSlots, ({ one }) => ({
   game: one(games, { fields: [playerSlots.gameId], references: [games.id] }),

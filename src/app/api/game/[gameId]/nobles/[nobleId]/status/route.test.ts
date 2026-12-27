@@ -148,7 +148,7 @@ describe('PATCH /api/game/[gameId]/nobles/[nobleId]/status', () => {
     });
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: 'gmStatusText must be a string or null' });
+    await expect(response.json()).resolves.toMatchObject({ error: 'gmStatusText must be a string or null', code: 'validation_error' });
     expect(dbMocks.dbGet).not.toHaveBeenCalled();
     expect(dbMocks.update).not.toHaveBeenCalled();
   });

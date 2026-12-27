@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DB } from '@/db';
 import { migrateDatabase } from '@/db/migrate';
 import * as schema from '@/db/schema';
+import { createSession, sessionCookieName } from '@/lib/auth';
 import { getGameSetupReadiness } from '@/lib/game-init-state';
 import { GET, PATCH, POST } from './route';
 
@@ -44,8 +45,8 @@ beforeEach(() => {
   migrateDatabase(sqlite);
   database = drizzle(sqlite, { schema });
   database.insert(schema.games).values([
-    { id: 'game-1', name: 'Game', gmCode: 'GM1', playerCode: 'PL1' },
-    { id: 'game-other', name: 'Other game', gmCode: 'GM2', playerCode: 'PL2' },
+    { id: 'game-1', name: 'Game', gmCode: 'GM1' },
+    { id: 'game-other', name: 'Other game', gmCode: 'GM2' },
   ]).run();
   database.insert(schema.realms).values([
     { id: 'realm-1', gameId: 'game-1', name: 'Albion', governmentType: 'Monarch' },
@@ -62,8 +63,7 @@ beforeEach(() => {
     { id: 'slot-2', gameId: 'game-1', realmId: 'realm-2', territoryId: 'territory-2', claimCode: 'SLOT2' },
   ]).run();
   requestCookies.clear();
-  requestCookies.set('rulers-game-id', 'game-1');
-  requestCookies.set('rulers-gm-code', 'GM1');
+  requestCookies.set(sessionCookieName, createSession({ role: 'gm', gameId: 'game-1' }));
 });
 
 afterEach(() => {
@@ -160,8 +160,7 @@ describe('GOS realm membership', () => {
       expect.objectContaining({ id: 'gos-1', leader: { id: 'noble-1', name: 'Lady Merrow', gmStatusText: 'Plotting a coup' } }),
     ]);
 
-    requestCookies.delete('rulers-gm-code');
-    requestCookies.set('rulers-claim-code', 'SLOT2');
+    requestCookies.set(sessionCookieName, createSession({ role: 'player', gameId: 'game-1', slotId: 'slot-2' }));
     const ownRealm = await GET(new Request(`${gosUrl}?realmId=realm-2`), context);
     expect(ownRealm.status).toBe(200);
     await expect(ownRealm.json()).resolves.toEqual([
@@ -179,6 +178,17 @@ describe('GOS realm membership', () => {
     const allForPlayer = await GET(new Request(`${gosUrl}?all=true`), context);
     expect(allForPlayer.status).toBe(403);
     await expect(allForPlayer.json()).resolves.toEqual({ error: 'GM access required' });
+  });
+
+  it('leaves starting organization finances under GM control', async () => {
+    requestCookies.set(sessionCookieName, createSession({ role: 'player', gameId: 'game-1', slotId: 'slot-2' }));
+    const identity = { realmId: 'realm-2', name: 'Builders Guild', type: 'Guild' };
+    const privileged = await POST(gosRequest('POST', { ...identity, treasury: 100 }), context);
+    expect(privileged.status).toBe(403);
+
+    const created = await POST(gosRequest('POST', identity), context);
+    expect(created.status).toBe(200);
+    expect(await created.json()).toMatchObject({ name: 'Builders Guild', treasury: 0 });
   });
 
   it('scopes GM queries and affiliation updates to the game of the owning realm', async () => {

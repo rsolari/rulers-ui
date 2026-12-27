@@ -145,11 +145,11 @@ export default function GameRedirect() {
           <div className="flex flex-col gap-4">
             <Input
               label="Game Code"
-              placeholder="Enter your 6-character code"
+              placeholder="Enter your invite code"
               value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase())}
               onKeyDown={(e) => e.key === 'Enter' && handleJoin()}
-              maxLength={6}
+              maxLength={12}
               className="text-center text-2xl tracking-[0.3em] font-heading"
             />
             {error && <p className="text-red-500 text-sm">{error}</p>}

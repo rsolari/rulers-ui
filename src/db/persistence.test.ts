@@ -16,7 +16,7 @@ it('opens a fresh database with enforced references, unique capitals, and immedi
   let connection: Database.Database | undefined;
   try {
     connection = db.$client;
-    db.insert(games).values({ id: 'game', name: 'Campaign', gmCode: 'gm-code', playerCode: 'player-code' }).run();
+    db.insert(games).values({ id: 'game', name: 'Campaign', gmCode: 'gm-code' }).run();
     db.insert(realms).values({ id: 'realm', gameId: 'game', name: 'Realm', governmentType: 'Monarch' }).run();
     expect(() => db.insert(territories).values({ id: 'orphan', gameId: 'missing', name: 'Invalid' }).run())
       .toThrow(expect.objectContaining({ code: 'SQLITE_CONSTRAINT_FOREIGNKEY' }));

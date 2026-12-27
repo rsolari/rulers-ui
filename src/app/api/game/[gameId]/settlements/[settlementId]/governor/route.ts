@@ -1,10 +1,14 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
-import { settlements } from '@/db/schema';
-import { eq } from 'drizzle-orm';
-import { requireGame, requireGM, requireOwnedRealmAccess } from '@/lib/auth';
+import { settlements, realms, territories } from '@/db/schema';
+import { and, eq } from 'drizzle-orm';
+import { requireGameParticipant, requireGM, requireOwnedRealmAccess } from '@/lib/auth';
 import { assignSettlementGovernor } from '@/lib/game-logic/governance';
+
+import { officeAssignmentSchema, optionalIdSchema } from '../../../governance/schemas';
+
+const governorAssignmentSchema = officeAssignmentSchema.extend({ grievanceNobleId: optionalIdSchema });
 
 export async function POST(
   request: Request,
@@ -12,19 +16,21 @@ export async function POST(
 ) {
   try {
     const { gameId, settlementId } = await params;
-    const body = await request.json();
-    const settlement = await db.select().from(settlements).where(eq(settlements.id, settlementId)).get();
+    const { game } = await requireGameParticipant(gameId);
+    const body = await parseJsonBody(request, governorAssignmentSchema);
+    if (body.grievanceNobleId) await requireGM(gameId);
+    const settlement = await db.select({ realmId: settlements.realmId }).from(settlements)
+      .innerJoin(realms, eq(realms.id, settlements.realmId))
+      .innerJoin(territories, eq(territories.id, settlements.territoryId))
+      .where(and(eq(settlements.id, settlementId), eq(realms.gameId, gameId), eq(territories.gameId, gameId)))
+      .get();
 
     if (!settlement?.realmId) {
       return NextResponse.json({ error: 'Settlement not found' }, { status: 404 });
     }
 
     await requireOwnedRealmAccess(gameId, settlement.realmId);
-    if (body.grievanceNobleId) {
-      await requireGM(gameId);
-    }
 
-    const game = await requireGame(gameId);
     const governingNobleId = await db.transaction((tx) => assignSettlementGovernor(tx, {
       gameId,
       settlementId,
@@ -40,8 +46,6 @@ export async function POST(
       governingNobleId,
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

@@ -20,7 +20,6 @@ function seedRealm(db: ReturnType<typeof createTestDatabase>['db']) {
     id: 'game-1',
     name: 'Turn Action Test',
     gmCode: 'gm-code',
-    playerCode: 'player-code',
     currentYear: 2,
     currentSeason: 'Spring',
     turnPhase: 'Submission',

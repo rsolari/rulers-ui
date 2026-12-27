@@ -17,8 +17,8 @@ export interface ToRealmDtoOptions {
   overview?: RealmOverviewDto | null;
 }
 
-export function toPublicGame(game: GameRecord, role: 'gm' | 'player' | null) {
-  if (role === 'gm') {
+export function toGameDto(game: GameRecord, isGm: boolean) {
+  if (isGm) {
     return game;
   }
 

@@ -1,4 +1,4 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { handleApiError } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { requireGM } from '@/lib/auth';
 import { listCuratedMapDefinitions } from '@/lib/game-logic/maps';
@@ -13,8 +13,6 @@ export async function GET(
 
     return NextResponse.json(listCuratedMapDefinitions());
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

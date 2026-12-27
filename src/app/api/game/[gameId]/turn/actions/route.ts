@@ -1,38 +1,20 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
-import { requireOwnedRealmAccess } from '@/lib/auth';
+import { createRouteHandler, parseJsonBody } from '@/lib/route-handler';
+import { turnActionCreateSchema } from '@/lib/turn-action-input';
 import { createAction, listCurrentActions } from '@/lib/turn-action-service';
-import type { TurnActionCreateDto } from '@/types/game';
+import { parseTurnQuery, realmQuerySchema, redactTurnReport, requireTurnRealm, requireTurnSession } from '../request';
 
-export async function GET(
-  request: Request,
-  { params }: { params: Promise<{ gameId: string }> },
-) {
-  try {
-    const { gameId } = await params;
-    const url = new URL(request.url);
-    const requestedRealmId = url.searchParams.get('realmId');
-    const { realmId } = await requireOwnedRealmAccess(gameId, requestedRealmId);
-    return NextResponse.json(listCurrentActions(gameId, realmId));
-  } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
-  }
-}
+export const GET = createRouteHandler<{ gameId: string }>(async (request, { params: { gameId } }) => {
+  const session = await requireTurnSession(gameId);
+  const { realmId: requestedRealmId } = parseTurnQuery(request, realmQuerySchema);
+  const realmId = await requireTurnRealm(gameId, session, requestedRealmId);
+  const result = listCurrentActions(gameId, realmId);
+  return NextResponse.json(session.role === 'player' ? redactTurnReport(result) : result);
+});
 
-export async function POST(
-  request: Request,
-  { params }: { params: Promise<{ gameId: string }> },
-) {
-  try {
-    const { gameId } = await params;
-    const body = await request.json() as TurnActionCreateDto & { realmId?: string };
-    const { realmId } = await requireOwnedRealmAccess(gameId, body.realmId);
-    return NextResponse.json({ action: createAction(gameId, realmId, body) });
-  } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
-  }
-}
+export const POST = createRouteHandler<{ gameId: string }>(async (request, { params: { gameId } }) => {
+  const session = await requireTurnSession(gameId);
+  const { realmId: requestedRealmId, ...draft } = await parseJsonBody(request, turnActionCreateSchema);
+  const realmId = await requireTurnRealm(gameId, session, requestedRealmId);
+  return NextResponse.json({ action: createAction(gameId, realmId, draft) });
+});

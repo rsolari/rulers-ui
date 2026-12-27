@@ -1,20 +1,23 @@
 import { NextResponse } from 'next/server';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { z } from 'zod';
-import { db } from '@/db';
-import { gosRealmAffiliations, gosRealmMemberships, guildsOrdersSocieties, nobles, realms } from '@/db/schema';
-import { requireGM, requireOwnedRealmAccess, requireRealmOwner } from '@/lib/auth';
+import { db, type DatabaseExecutor } from '@/db';
+import { buildings, gosRealmAffiliations, gosRealmMemberships, guildsOrdersSocieties, nobles, realms, settlements, territories } from '@/db/schema';
+import { AuthError, requireGameParticipant, requireGM, requireOwnedRealmAccess, requireRealmOwner } from '@/lib/auth';
+import { ValidationError } from '@/lib/api-errors';
+import { resourceTypeSchema } from '@/lib/world-input-schemas';
 import { recomputeGameInitState } from '@/lib/game-init-state';
 import { parseJson } from '@/lib/json';
 import { assertNobleCanHoldExclusiveOffice } from '@/lib/game-logic/nobles';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
-import type { MonopolyProduct } from '@/types/game';
 
 const gosTypeSchema = z.enum(['Guild', 'Order', 'Society']);
 const realmIdsSchema = z.array(z.string().trim()).transform((ids) => [...new Set(ids.filter(Boolean))]);
 
-const createGosSchema = z.object({
+const monopolyProductSchema = z.union([resourceTypeSchema, z.literal('Food')]).nullable();
+
+const createGosSchema = z.strictObject({
   realmId: z.string().trim().optional(),
   realmIds: realmIdsSchema.optional(),
   name: z.string().trim().min(1, 'name is required'),
@@ -23,24 +26,32 @@ const createGosSchema = z.object({
   leaderId: z.string().nullable().optional(),
   treasury: z.number().int().optional(),
   creationSource: z.string().nullable().optional(),
-  monopolyProduct: z.string().nullable().optional(),
+  monopolyProduct: monopolyProductSchema.optional(),
   alcoveNames: z.array(z.string()).nullable().optional(),
   centreNames: z.array(z.string()).nullable().optional(),
-  firstBuildingId: z.string().nullable().optional(),
+  firstBuildingId: z.string().min(1).nullable().optional(),
 });
 
-const patchGosSchema = z.object({
+const patchGosSchema = z.strictObject({
   gosId: z.string().trim().min(1, 'gosId required'),
   name: z.string().trim().min(1).optional(),
   type: gosTypeSchema.optional(),
   focus: z.string().nullable().optional(),
-  treasury: z.coerce.number().int().optional(),
-  monopolyProduct: z.string().nullable().optional(),
+  treasury: z.number().int().optional(),
+  monopolyProduct: monopolyProductSchema.optional(),
   alcoveNames: z.array(z.string()).nullable().optional(),
   centreNames: z.array(z.string()).nullable().optional(),
-  firstBuildingId: z.string().nullable().optional(),
+  firstBuildingId: z.string().min(1).nullable().optional(),
   realmIds: realmIdsSchema.optional(),
 });
+
+function requireBuildingInGame(database: DatabaseExecutor, gameId: string, buildingId: string) {
+  const building = database.select({ id: buildings.id }).from(buildings)
+    .leftJoin(settlements, eq(buildings.settlementId, settlements.id))
+    .innerJoin(territories, eq(territories.id, sql`coalesce(${settlements.territoryId}, ${buildings.territoryId})`))
+    .where(and(eq(buildings.id, buildingId), eq(territories.gameId, gameId))).get();
+  if (!building) throw new ValidationError('First building must belong to this game');
+}
 
 export async function GET(
   request: Request,
@@ -166,7 +177,12 @@ export async function POST(
 ) {
   try {
     const { gameId } = await params;
+    const { isGm } = await requireGameParticipant(gameId);
     const body = await parseJsonBody(request, createGosSchema);
+    if (!isGm && (body.treasury !== undefined || body.monopolyProduct !== undefined
+      || body.firstBuildingId !== undefined || body.creationSource !== undefined)) {
+      throw new AuthError('Only the GM may set organization finances, origin, or first building', 403);
+    }
     const requestedOwnerRealmId = body.realmId;
     const realmIds = body.realmIds ?? (requestedOwnerRealmId ? [requestedOwnerRealmId] : []);
 
@@ -196,10 +212,10 @@ export async function POST(
     }
 
     const id = uuid();
-    const treasury = Number.isInteger(body.treasury) ? body.treasury! : 0;
-    const monopolyProduct = (body.monopolyProduct || null) as MonopolyProduct | null;
+    const treasury = body.treasury ?? 0;
 
     db.transaction((tx) => {
+      if (body.firstBuildingId) requireBuildingInGame(tx, gameId, body.firstBuildingId);
       tx.insert(guildsOrdersSocieties).values({
         id,
         ownerRealmId,
@@ -209,7 +225,7 @@ export async function POST(
         leaderId,
         treasury,
         creationSource: body.creationSource || null,
-        monopolyProduct,
+        monopolyProduct: body.monopolyProduct ?? null,
         alcoveNames: Array.isArray(body.alcoveNames) ? JSON.stringify(body.alcoveNames) : null,
         centreNames: Array.isArray(body.centreNames) ? JSON.stringify(body.centreNames) : null,
         firstBuildingId: body.firstBuildingId || null,
@@ -271,7 +287,7 @@ export async function PATCH(
       }
     }
 
-    const updates: Record<string, unknown> = {};
+    const updates: Partial<typeof guildsOrdersSocieties.$inferInsert> = {};
     if (body.name !== undefined) updates.name = body.name;
     if (body.type !== undefined) updates.type = body.type;
     if (body.focus !== undefined) updates.focus = body.focus || null;
@@ -282,6 +298,7 @@ export async function PATCH(
     if (body.firstBuildingId !== undefined) updates.firstBuildingId = body.firstBuildingId || null;
 
     db.transaction((tx) => {
+      if (body.firstBuildingId) requireBuildingInGame(tx, gameId, body.firstBuildingId);
       if (Object.keys(updates).length > 0) {
         tx.update(guildsOrdersSocieties)
           .set(updates)

@@ -1,0 +1,2 @@
+export const RULES_CHAT_MAX_MESSAGES = 40;
+export const RULES_CHAT_MAX_MESSAGE_LENGTH = 4_000;

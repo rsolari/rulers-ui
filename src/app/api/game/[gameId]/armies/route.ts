@@ -1,11 +1,15 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { z } from 'zod';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { armies, nobles, settlements, siegeUnits, territories, troops } from '@/db/schema';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, exists, inArray } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { requireOwnedRealmAccess } from '@/lib/auth';
-import { getDefaultArmyHexId, getLandHexById } from '@/lib/game-logic/maps';
+import { getDefaultArmyHexId } from '@/lib/game-logic/maps';
+import { sanitizeNobleForRole } from '@/lib/dto';
+import { findGameHex } from '../governance/game-hex';
+import { idSchema, optionalIdSchema } from '../governance/schemas';
 import { TROOP_DEFS } from '@/lib/game-logic/constants';
 import { recomputeGameInitState } from '@/lib/game-init-state';
 import { assertNobleCanHoldExclusiveOffice } from '@/lib/game-logic/nobles';
@@ -14,22 +18,17 @@ import type { TroopType } from '@/types/game';
 
 const TROOP_TYPES = Object.keys(TROOP_DEFS) as TroopType[];
 
-function normalizeOptionalString(value: unknown) {
-  return typeof value === 'string' && value.trim() ? value.trim() : null;
-}
-
-function normalizeStringArray(value: unknown) {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  return [...new Set(
-    value
-      .filter((item): item is string => typeof item === 'string')
-      .map((item) => item.trim())
-      .filter(Boolean),
-  )];
-}
+const armySchema = z.object({
+  name: z.string({ error: 'Army name is required' }).trim().min(1, 'Army name is required'),
+  realmId: optionalIdSchema,
+  generalId: optionalIdSchema,
+  locationHexId: optionalIdSchema,
+  locationTerritoryId: optionalIdSchema,
+  destinationTerritoryId: optionalIdSchema,
+  destinationHexId: optionalIdSchema,
+  troopIds: z.array(idSchema, { error: 'Select at least one existing troop to form an army' })
+    .min(1, 'Select at least one existing troop to form an army'),
+});
 
 function getTroopRecruitmentOptions(gameId: string, realmId: string, recruitmentSettlementId: string | null) {
   return TROOP_TYPES.map((type) => {
@@ -91,7 +90,8 @@ export async function GET(
     const { gameId } = await params;
     const url = new URL(request.url);
     const requestedRealmId = url.searchParams.get('realmId');
-    const { realmId } = await requireOwnedRealmAccess(gameId, requestedRealmId);
+    const { realmId, session } = await requireOwnedRealmAccess(gameId, requestedRealmId);
+    const isGm = session.role === 'gm' && session.gameId === gameId;
 
     const armyList = await db.select().from(armies).where(eq(armies.realmId, realmId)).all();
     const generalIds = [...new Set(
@@ -106,10 +106,10 @@ export async function GET(
         gmStatusText: nobles.gmStatusText,
       })
         .from(nobles)
-        .where(inArray(nobles.id, generalIds))
+        .where(and(inArray(nobles.id, generalIds), eq(nobles.realmId, realmId)))
         .all()
       : [];
-    const generalById = new Map(generals.map((general) => [general.id, general]));
+    const generalById = new Map(generals.map((general) => [general.id, sanitizeNobleForRole(general, isGm)]));
     const troopList = await db.select().from(troops).where(eq(troops.realmId, realmId)).all();
     const siegeList = await db.select().from(siegeUnits).where(eq(siegeUnits.realmId, realmId)).all();
     const recruitmentSettlements = await db.select({ id: settlements.id })
@@ -117,6 +117,8 @@ export async function GET(
       .where(and(
         eq(settlements.realmId, realmId),
         eq(settlements.kind, 'settlement'),
+        exists(db.select({ id: territories.id }).from(territories)
+          .where(and(eq(territories.id, settlements.territoryId), eq(territories.gameId, gameId)))),
       ))
       .all();
     const recruitmentSettlementIds = recruitmentSettlements.map((settlement) => settlement.id);
@@ -140,9 +142,7 @@ export async function GET(
       ),
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }
 
@@ -152,50 +152,32 @@ export async function POST(
 ) {
   try {
     const { gameId } = await params;
-    const body = await request.json() as Record<string, unknown>;
-    const name = normalizeOptionalString(body.name);
-    const requestedRealmId = normalizeOptionalString(body.realmId);
-    const troopIds = normalizeStringArray(body.troopIds);
-
-    if (!name) {
-      return NextResponse.json({ error: 'Army name is required' }, { status: 400 });
+    const body = await parseJsonBody(request, armySchema);
+    const { name } = body;
+    const troopIds = [...new Set(body.troopIds)];
+    const { realmId, session } = await requireOwnedRealmAccess(gameId, body.realmId);
+    const isPlayer = session.gameId === gameId && session.role === 'player';
+    const locationHex = body.locationHexId ? findGameHex(gameId, body.locationHexId, 'land') : null;
+    if (body.locationHexId && !locationHex?.territoryId) {
+      return NextResponse.json({ error: 'Army must be placed on a land hex in this game' }, { status: 400 });
     }
-
-    if (troopIds.length === 0) {
-      return NextResponse.json({ error: 'Select at least one existing troop to form an army' }, { status: 400 });
+    if (locationHex && body.locationTerritoryId && locationHex.territoryId !== body.locationTerritoryId) {
+      return NextResponse.json({ error: 'Army hex must belong to the selected territory' }, { status: 400 });
     }
-
-    const access = await requireOwnedRealmAccess(gameId, requestedRealmId);
-    const realmId = access.realmId;
-    const isPlayer = access.session.gameId === gameId && access.session.role === 'player';
-    const locationHexIdInput = normalizeOptionalString(body.locationHexId);
-    const locationHex = locationHexIdInput
-      ? await getLandHexById(db, locationHexIdInput)
-      : null;
-
-    let locationTerritoryId = normalizeOptionalString(body.locationTerritoryId);
-
-    if (locationHex) {
-      locationTerritoryId = locationHex.territoryId ?? null;
-    }
+    let locationTerritoryId = locationHex?.territoryId ?? body.locationTerritoryId ?? null;
 
     const selectedTroops = await db.select({
       id: troops.id,
-      realmId: troops.realmId,
       armyId: troops.armyId,
       garrisonSettlementId: troops.garrisonSettlementId,
       recruitmentTurnsRemaining: troops.recruitmentTurnsRemaining,
     })
       .from(troops)
-      .where(inArray(troops.id, troopIds))
+      .where(and(inArray(troops.id, troopIds), eq(troops.realmId, realmId)))
       .all();
 
     if (selectedTroops.length !== troopIds.length) {
       return NextResponse.json({ error: 'One or more selected troops could not be found' }, { status: 404 });
-    }
-
-    if (selectedTroops.some((troop) => troop.realmId !== realmId)) {
-      return NextResponse.json({ error: 'Selected troops must belong to your realm' }, { status: 403 });
     }
 
     if (selectedTroops.some((troop) => troop.armyId)) {
@@ -223,6 +205,8 @@ export async function POST(
         .where(and(
           eq(settlements.id, sourceSettlementId),
           eq(settlements.realmId, realmId),
+          exists(db.select({ id: territories.id }).from(territories)
+            .where(and(eq(territories.id, settlements.territoryId), eq(territories.gameId, gameId)))),
         ))
         .get();
 
@@ -277,20 +261,24 @@ export async function POST(
       return NextResponse.json({ error: 'Army must be placed in your territory' }, { status: 403 });
     }
 
-    if (locationHexIdInput && !locationHex) {
-      return NextResponse.json({ error: 'Army must be placed on a land hex' }, { status: 400 });
+    const destinationHex = body.destinationHexId ? findGameHex(gameId, body.destinationHexId, 'land') : null;
+    if (body.destinationHexId && !destinationHex?.territoryId) {
+      return NextResponse.json({ error: 'Army destination must be a land hex in this game' }, { status: 400 });
     }
-
-    const destinationHexIdInput = normalizeOptionalString(body.destinationHexId);
-    const destinationHex = destinationHexIdInput
-      ? await getLandHexById(db, destinationHexIdInput)
-      : null;
-    const destinationTerritoryId = destinationHex?.territoryId ?? normalizeOptionalString(body.destinationTerritoryId);
+    if (destinationHex && body.destinationTerritoryId && destinationHex.territoryId !== body.destinationTerritoryId) {
+      return NextResponse.json({ error: 'Destination hex must belong to the selected territory' }, { status: 400 });
+    }
+    const destinationTerritoryId = destinationHex?.territoryId ?? body.destinationTerritoryId ?? null;
+    if (destinationTerritoryId && !await db.select({ id: territories.id }).from(territories)
+      .where(and(eq(territories.id, destinationTerritoryId), eq(territories.gameId, gameId)))
+      .get()) {
+      return NextResponse.json({ error: 'Destination territory not found' }, { status: 404 });
+    }
 
     const locationHexId = locationHex?.id
       ?? await getDefaultArmyHexId(db, locationTerritory.id, realmId);
 
-    const generalId = normalizeOptionalString(body.generalId);
+    const generalId = body.generalId ?? null;
 
     if (generalId) {
       const general = await db.select().from(nobles)
@@ -319,21 +307,21 @@ export async function POST(
         locationHexId,
         destinationHexId: destinationHex?.id ?? null,
         movementTurnsRemaining: 0,
-      });
+      }).run();
 
       tx.update(troops)
         .set({
           armyId: id,
           garrisonSettlementId: null,
         })
-        .where(inArray(troops.id, troopIds));
+        .where(and(inArray(troops.id, troopIds), eq(troops.realmId, realmId)))
+        .run();
     });
 
     await recomputeGameInitState(gameId);
 
     return NextResponse.json({
       id,
-      ...body,
       realmId,
       name,
       generalId,
@@ -344,8 +332,6 @@ export async function POST(
       destinationHexId: destinationHex?.id ?? null,
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

@@ -1,11 +1,12 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { db as defaultDb, type DB, type DatabaseExecutor } from '@/db';
-import { actionComments, games, realms, settlements, territories, turnActions, turnEvents, turnReports } from '@/db/schema';
+import { actionComments, fleets, games, gosRealmMemberships, guildsOrdersSocieties, nobles, realms, settlements, territories, turnActions, turnEvents, turnReports } from '@/db/schema';
 import { BUILDING_DEFS, MAX_ACTION_WORDS_PER_TURN, SEASONS, SHIP_DEFS, TROOP_DEFS } from '@/lib/game-logic/constants';
 import { normalizeEconomicModifiers } from '@/lib/game-logic/economic-modifiers';
 import { parseJson } from '@/lib/json';
 import { createBuilding, createTroopRecruitment, isRuleValidationError } from '@/lib/rules-action-service';
+import { financialDraftFields, politicalDraftFields } from '@/lib/turn-action-input';
 import type {
   ActionCommentCreateDto,
   ActionCommentRecord,
@@ -544,7 +545,49 @@ function buildDraftFields(
   };
 }
 
-function assertDraftEditable(action: TurnActionRow, game: typeof games.$inferSelect, realmId: string) {
+function assertDraftReferences(
+  database: DatabaseExecutor,
+  gameId: string,
+  realmId: string,
+  kind: ActionKind,
+  fields: Pick<TurnActionCreateDto, 'targetRealmId' | 'assignedNobleId' | 'fleetId' | 'ownerGosId' | 'allottedGosId'>,
+) {
+  if (kind === 'political') {
+    if (fields.targetRealmId && !database.select({ id: realms.id }).from(realms).where(and(
+      eq(realms.id, fields.targetRealmId), eq(realms.gameId, gameId),
+    )).get()) {
+      throw new TurnActionError('Target realm not found in this game.', 400, 'invalid_target_realm');
+    }
+    if (fields.assignedNobleId && !database.select({ id: nobles.id }).from(nobles).where(and(
+      eq(nobles.id, fields.assignedNobleId), eq(nobles.realmId, realmId),
+    )).get()) {
+      throw new TurnActionError('Assigned noble must belong to the acting realm.', 400, 'invalid_assigned_noble');
+    }
+    return;
+  }
+
+  if (fields.fleetId && !database.select({ id: fleets.id }).from(fleets).where(and(
+    eq(fleets.id, fields.fleetId), eq(fleets.realmId, realmId),
+  )).get()) {
+    throw new TurnActionError('Fleet must belong to the acting realm.', 400, 'invalid_fleet_ownership');
+  }
+
+  if (!fields.ownerGosId && !fields.allottedGosId) return;
+  for (const gosId of new Set([fields.ownerGosId, fields.allottedGosId])) {
+    if (!gosId) continue;
+    const membership = database.select({ id: gosRealmMemberships.gosId }).from(gosRealmMemberships)
+      .innerJoin(guildsOrdersSocieties, eq(guildsOrdersSocieties.id, gosRealmMemberships.gosId))
+      .innerJoin(realms, eq(realms.id, guildsOrdersSocieties.ownerRealmId))
+      .where(and(
+        eq(gosRealmMemberships.gosId, gosId), eq(gosRealmMemberships.realmId, realmId), eq(realms.gameId, gameId),
+      )).get();
+    if (!membership) {
+      throw new TurnActionError('Guild, order, or society must be affiliated with the acting realm.', 400, 'invalid_gos_ownership');
+    }
+  }
+}
+
+function assertDraftEditable(action: TurnActionRow, game: typeof games.$inferSelect, realmId: string | undefined) {
   if (action.realmId !== realmId) {
     throw new TurnActionError('Action not found.', 404, 'action_not_found');
   }
@@ -816,11 +859,12 @@ function ensureCurrentTurnReport(
   return database.select().from(turnReports).where(eq(turnReports.id, report.id)).get()!;
 }
 
-function getActionOrThrow(database: DatabaseExecutor, gameId: string, actionId: string) {
+function getActionOrThrow(database: DatabaseExecutor, gameId: string, actionId: string, realmId?: string) {
   const action = database
     .select()
     .from(turnActions)
-    .where(and(eq(turnActions.id, actionId), eq(turnActions.gameId, gameId)))
+    .where(and(eq(turnActions.id, actionId), eq(turnActions.gameId, gameId),
+      realmId === undefined ? undefined : eq(turnActions.realmId, realmId)))
     .get();
 
   if (!action) {
@@ -925,7 +969,9 @@ function loadTurnBundles(
 
   const reportIds = reportRows.map((report) => report.id);
   const actionRows = reportIds.length > 0
-    ? database.select().from(turnActions).where(inArray(turnActions.turnReportId, reportIds)).all()
+    ? database.select().from(turnActions).where(and(
+      eq(turnActions.gameId, gameId), inArray(turnActions.realmId, realmIds), inArray(turnActions.turnReportId, reportIds),
+    )).all()
     : [];
   const actionIds = actionRows.map((action) => action.id);
   const commentRows = actionIds.length > 0
@@ -996,6 +1042,7 @@ export function createTurnActionService(database: DB = defaultDb) {
       const validSettlementIds = getSettlementIdsForRealm(tx, realmId);
       const validTerritoryIds = getTerritoryIdsForRealm(tx, realmId);
       const fields = buildDraftFields(input.kind, input, validSettlementIds, validTerritoryIds);
+      assertDraftReferences(tx, gameId, realmId, input.kind, fields);
       const existingActions = tx.select().from(turnActions).where(eq(turnActions.turnReportId, report.id)).all();
       const sortOrder = existingActions.length === 0
         ? 0
@@ -1033,16 +1080,30 @@ export function createTurnActionService(database: DB = defaultDb) {
     });
   }
 
-  function updateAction(gameId: string, actionId: string, realmId: string, actor: TurnActor, input: TurnActionUpdateDto) {
+  function updateAction(gameId: string, actionId: string, realmId: string | undefined, actor: TurnActor, input: TurnActionUpdateDto) {
     return database.transaction((tx) => {
       const game = getGame(tx, gameId);
-      const action = getActionOrThrow(tx, gameId, actionId);
+      const action = getActionOrThrow(tx, gameId, actionId, realmId);
 
       if (actor.role === 'player') {
         assertDraftEditable(action, game, realmId);
-        const validSettlementIds = getSettlementIdsForRealm(tx, realmId);
-        const validTerritoryIds = getTerritoryIdsForRealm(tx, realmId);
-        const fields = buildDraftFields(action.kind as ActionKind, input, validSettlementIds, validTerritoryIds);
+        const kind = action.kind as ActionKind;
+        const allowedFields = kind === 'political' ? politicalDraftFields : financialDraftFields;
+        if (Object.keys(input).some((key) => !Object.hasOwn(allowedFields, key))) {
+          throw new TurnActionError('Draft fields must match the action kind.', 400, 'invalid_draft_update');
+        }
+
+        const draft = {
+          ...action,
+          financialType: getFinancialActionType(action.financialType) ?? undefined,
+          actionWords: kind === 'political' ? parseJson<ActionWord[]>(action.actionWords, []) : undefined,
+          locationType: input.territoryId !== undefined ? null : action.locationType,
+          ...input,
+        };
+        const validSettlementIds = getSettlementIdsForRealm(tx, action.realmId);
+        const validTerritoryIds = getTerritoryIdsForRealm(tx, action.realmId);
+        const fields = buildDraftFields(kind, draft, validSettlementIds, validTerritoryIds);
+        assertDraftReferences(tx, gameId, action.realmId, kind, fields);
 
         tx.update(turnActions)
           .set({
@@ -1144,7 +1205,7 @@ export function createTurnActionService(database: DB = defaultDb) {
   function deleteAction(gameId: string, actionId: string, realmId: string) {
     return database.transaction((tx) => {
       const game = getGame(tx, gameId);
-      const action = getActionOrThrow(tx, gameId, actionId);
+      const action = getActionOrThrow(tx, gameId, actionId, realmId);
       assertDraftEditable(action, game, realmId);
 
       tx.delete(actionComments).where(eq(actionComments.actionId, action.id)).run();
@@ -1154,15 +1215,12 @@ export function createTurnActionService(database: DB = defaultDb) {
   }
 
   function listComments(gameId: string, actionId: string, realmId?: string) {
-    const action = getActionOrThrow(database, gameId, actionId);
-    if (realmId && action.realmId !== realmId) {
-      throw new TurnActionError('Action not found.', 404, 'action_not_found');
-    }
+    getActionOrThrow(database, gameId, actionId, realmId);
 
     return database
       .select()
       .from(actionComments)
-      .where(eq(actionComments.actionId, action.id))
+      .where(eq(actionComments.actionId, actionId))
       .all()
       .map(serializeComment)
       .sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
@@ -1170,10 +1228,7 @@ export function createTurnActionService(database: DB = defaultDb) {
 
   function createComment(gameId: string, actionId: string, actor: TurnActor, body: ActionCommentCreateDto['body'], realmId?: string) {
     return database.transaction((tx) => {
-      const action = getActionOrThrow(tx, gameId, actionId);
-      if (realmId && action.realmId !== realmId) {
-        throw new TurnActionError('Action not found.', 404, 'action_not_found');
-      }
+      const action = getActionOrThrow(tx, gameId, actionId, realmId);
 
       const trimmedBody = normalizeDescription(body);
       if (!trimmedBody) {
@@ -1261,8 +1316,10 @@ export function createTurnActionService(database: DB = defaultDb) {
 
     const reportIds = reportRows.map((report) => report.id);
     const realmIds = Array.from(new Set(reportRows.map((report) => report.realmId)));
-    const realmRows = database.select().from(realms).where(inArray(realms.id, realmIds)).all();
-    const actionRows = database.select().from(turnActions).where(inArray(turnActions.turnReportId, reportIds)).all();
+    const realmRows = database.select().from(realms).where(and(eq(realms.gameId, gameId), inArray(realms.id, realmIds))).all();
+    const actionRows = database.select().from(turnActions).where(and(
+      eq(turnActions.gameId, gameId), inArray(turnActions.realmId, realmIds), inArray(turnActions.turnReportId, reportIds),
+    )).all();
     const actionIds = actionRows.map((action) => action.id);
     const commentRows = actionIds.length > 0
       ? database.select().from(actionComments).where(inArray(actionComments.actionId, actionIds)).all()

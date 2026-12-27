@@ -96,11 +96,7 @@ describe('/api/game/[gameId]/fleets', () => {
       .mockResolvedValueOnce([
         { id: 'settlement-1' },
       ]);
-    const where = vi.fn()
-      .mockReturnValueOnce({ all: dbAll })
-      .mockReturnValueOnce({ all: dbAll })
-      .mockReturnValueOnce({ all: dbAll })
-      .mockReturnValueOnce({ all: dbAll });
+    const where = vi.fn(() => ({ all: dbAll, get: dbMocks.dbGet }));
     const from = vi.fn(() => ({ where }));
 
     dbMocks.db.select.mockReturnValue({ from });

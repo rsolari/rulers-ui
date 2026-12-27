@@ -5,6 +5,7 @@ import {
   armies,
   buildings,
   fleets,
+  gameMaps,
   games,
   guildsOrdersSocieties,
   gosRealmMemberships,
@@ -181,8 +182,6 @@ interface TradeRoutePreparationContext {
   territory2: PlacementTerritory | null;
   settlement1Buildings: BuildingType[];
   settlement2Buildings: BuildingType[];
-  realm1Products: ResourceType[];
-  realm2Products: ResourceType[];
 }
 
 interface CostSummary {
@@ -670,6 +669,10 @@ export function prepareBuildingCreation(
     ?? (requiredAllotment === 'Guild' ? input.ownerGosId ?? defaultAllottedGosId : defaultAllottedGosId);
   if (requiredAllotment) {
     validateAllottedGos(requiredAllotment, effectiveAllottedGosId, context.gos);
+  } else if (effectiveAllottedGosId && !context.gos.some((entry) => entry.id === effectiveAllottedGosId)) {
+    throw new RuleValidationError('G.O.S. allotment must belong to this realm', 404, 'allotted_gos_invalid', {
+      allottedGosId: effectiveAllottedGosId,
+    });
   }
 
   const requiredTechnicalKnowledgeKey = input.technicalKnowledgeKey ?? buildingType;
@@ -1177,25 +1180,21 @@ function loadTerritory(database: DatabaseExecutor, gameId: string, territoryId?:
   };
 }
 
-function loadSettlement(database: DatabaseExecutor, settlementId?: string | null): PlacementSettlement | null {
+function loadSettlement(database: DatabaseExecutor, gameId: string, settlementId?: string | null): PlacementSettlement | null {
   if (!settlementId) return null;
 
-  const settlement = database.select().from(settlements)
-    .where(eq(settlements.id, settlementId))
-    .get();
-
-  if (!settlement) {
-    return null;
-  }
-
-  return {
-    id: settlement.id,
-    territoryId: settlement.territoryId,
-    hexId: settlement.hexId ?? null,
-    realmId: settlement.realmId ?? null,
-    name: settlement.name,
-    size: settlement.size as SettlementSize,
-  };
+  return database.select({
+    id: settlements.id,
+    territoryId: settlements.territoryId,
+    hexId: settlements.hexId,
+    realmId: settlements.realmId,
+    name: settlements.name,
+    kind: settlements.kind,
+    size: settlements.size,
+  }).from(settlements)
+    .innerJoin(territories, eq(settlements.territoryId, territories.id))
+    .where(and(eq(settlements.id, settlementId), eq(territories.gameId, gameId)))
+    .get() ?? null;
 }
 
 function loadOperationalSettlementBuildingTypes(database: DatabaseExecutor, settlementId?: string | null) {
@@ -1253,7 +1252,7 @@ function hasRealmFoodAccess(
   return false;
 }
 
-function loadLandHex(database: DatabaseExecutor, hexId?: string | null) {
+function loadLandHex(database: DatabaseExecutor, gameId: string, hexId?: string | null) {
   if (!hexId) return null;
 
   return database.select({
@@ -1261,9 +1260,11 @@ function loadLandHex(database: DatabaseExecutor, hexId?: string | null) {
     territoryId: mapHexes.territoryId,
   })
     .from(mapHexes)
+    .innerJoin(gameMaps, eq(gameMaps.id, mapHexes.gameMapId))
     .where(and(
       eq(mapHexes.id, hexId),
       eq(mapHexes.hexKind, 'land'),
+      eq(gameMaps.gameId, gameId),
     ))
     .get();
 }
@@ -1306,7 +1307,8 @@ function loadRealmRuleAccess(database: DatabaseExecutor, gameId: string, realmId
     throw new RuleValidationError('Realm not found', 404, 'realm_not_found', { realmId, gameId });
   }
 
-  const realmTerritories = database.select().from(territories).where(eq(territories.realmId, realm.id)).all();
+  const realmTerritories = database.select().from(territories)
+    .where(and(eq(territories.realmId, realm.id), eq(territories.gameId, gameId))).all();
   const territoryIds = realmTerritories.map((territory) => territory.id);
   const realmSettlements = territoryIds.length > 0
     ? database.select().from(settlements).where(inArray(settlements.territoryId, territoryIds)).all()
@@ -1332,10 +1334,10 @@ function loadRealmRuleAccess(database: DatabaseExecutor, gameId: string, realmId
   )));
 
   const partnerRealms = partnerRealmIds.length > 0
-    ? database.select().from(realms).where(inArray(realms.id, partnerRealmIds)).all()
+    ? database.select().from(realms).where(and(eq(realms.gameId, gameId), inArray(realms.id, partnerRealmIds))).all()
     : [];
   const partnerTerritories = partnerRealmIds.length > 0
-    ? database.select().from(territories).where(inArray(territories.realmId, partnerRealmIds)).all()
+    ? database.select().from(territories).where(and(eq(territories.gameId, gameId), inArray(territories.realmId, partnerRealmIds))).all()
     : [];
   const partnerTerritoryIds = partnerTerritories.map((territory) => territory.id);
   const partnerSettlements = partnerTerritoryIds.length > 0
@@ -1352,7 +1354,8 @@ function loadRealmRuleAccess(database: DatabaseExecutor, gameId: string, realmId
   })
     .from(guildsOrdersSocieties)
     .innerJoin(gosRealmMemberships, eq(gosRealmMemberships.gosId, guildsOrdersSocieties.id))
-    .where(eq(gosRealmMemberships.realmId, realm.id))
+    .innerJoin(realms, eq(realms.id, guildsOrdersSocieties.ownerRealmId))
+    .where(and(eq(gosRealmMemberships.realmId, realm.id), eq(realms.gameId, gameId)))
     .all();
 
   return {
@@ -1373,21 +1376,6 @@ function loadRealmRuleAccess(database: DatabaseExecutor, gameId: string, realmId
   };
 }
 
-function loadTradeProductsForRealm(database: DatabaseExecutor, realmId: string) {
-  const realmTerritories = database.select().from(territories).where(eq(territories.realmId, realmId)).all();
-  const territoryIds = realmTerritories.map((territory) => territory.id);
-  if (territoryIds.length === 0) {
-    return [] as ResourceType[];
-  }
-
-  return dedupe(
-    database.select().from(resourceSites)
-      .where(inArray(resourceSites.territoryId, territoryIds))
-      .all()
-      .map((site) => site.resourceType as ResourceType),
-  );
-}
-
 export function createBuilding(
   gameId: string,
   input: CreateBuildingInput,
@@ -1395,8 +1383,8 @@ export function createBuilding(
 ) {
   const database = options.database ?? defaultDb;
   return database.transaction((tx) => {
-    const requestedHex = loadLandHex(tx, input.hexId ?? null);
-    const settlement = loadSettlement(tx, input.settlementId ?? null);
+    const requestedHex = loadLandHex(tx, gameId, input.hexId);
+    const settlement = loadSettlement(tx, gameId, input.settlementId);
     if (input.settlementId && !settlement) {
       throw new RuleValidationError('Settlement not found', 404, 'settlement_not_found', { settlementId: input.settlementId });
     }
@@ -1418,6 +1406,9 @@ export function createBuilding(
 
     const buildingType = assertKnownBuildingType(input.type);
     const derivedTerritoryId = settlement?.territoryId ?? requestedHex?.territoryId ?? input.territoryId ?? null;
+    if (input.territoryId && input.territoryId !== derivedTerritoryId) {
+      throw new RuleValidationError('Building location does not belong to the specified territory', 400, 'building_territory_mismatch');
+    }
     const territory = loadTerritory(tx, gameId, derivedTerritoryId);
     if (derivedTerritoryId && !territory) {
       throw new RuleValidationError('Territory not found', 404, 'territory_not_found', { territoryId: derivedTerritoryId, gameId });
@@ -1519,7 +1510,7 @@ export function prepareRealmBuildingCreation(
   options: { database?: DatabaseExecutor; idGenerator?: IdGenerator } = {},
 ) {
   const database = options.database ?? defaultDb;
-  const settlement = loadSettlement(database, input.settlementId ?? null);
+  const settlement = loadSettlement(database, gameId, input.settlementId);
   if (input.settlementId && !settlement) {
     throw new RuleValidationError('Settlement not found', 404, 'settlement_not_found', { settlementId: input.settlementId });
   }
@@ -1593,7 +1584,7 @@ export function prepareRealmBuildingUpgrade(
     );
   }
 
-  const settlement = loadSettlement(database, currentBuilding.settlementId ?? null);
+  const settlement = loadSettlement(database, gameId, currentBuilding.settlementId);
   if (currentBuilding.settlementId && !settlement) {
     throw new RuleValidationError('Settlement not found', 404, 'settlement_not_found', { settlementId: currentBuilding.settlementId });
   }
@@ -1651,7 +1642,7 @@ export function upgradeBuilding(
       throw new RuleValidationError('Building not found', 404, 'building_not_found', { buildingId: input.buildingId });
     }
 
-    const settlement = loadSettlement(tx, currentBuilding.settlementId ?? null);
+    const settlement = loadSettlement(tx, gameId, currentBuilding.settlementId);
     const territoryId = settlement?.territoryId ?? currentBuilding.territoryId ?? null;
     const territory = loadTerritory(tx, gameId, territoryId);
     const realmId = settlement?.realmId ?? territory?.realmId ?? null;
@@ -1728,21 +1719,18 @@ export async function createResourceSite(
   options: { database?: DatabaseExecutor; idGenerator?: IdGenerator } = {},
 ) {
   const database = options.database ?? defaultDb;
-  const territory = loadTerritory(database, gameId, input.territoryId ?? null);
-  const settlement = loadSettlement(database, input.settlementId ?? null);
+  return database.transaction((tx) => {
+    const territory = loadTerritory(tx, gameId, input.territoryId);
+    const settlement = loadSettlement(tx, gameId, input.settlementId);
 
-  if (input.settlementId && !settlement) {
-    throw new RuleValidationError('Settlement not found', 404, 'settlement_not_found', { settlementId: input.settlementId });
-  }
+    if (input.settlementId && !settlement) {
+      throw new RuleValidationError('Settlement not found', 404, 'settlement_not_found', { settlementId: input.settlementId });
+    }
 
-  const prepared = prepareResourceSiteCreation(input, {
-    gameId,
-    territory,
-    settlement,
-  }, options.idGenerator);
-
-  database.insert(resourceSites).values(prepared.row).run();
-  return prepared;
+    const prepared = prepareResourceSiteCreation(input, { gameId, territory, settlement }, options.idGenerator);
+    tx.insert(resourceSites).values(prepared.row).run();
+    return prepared;
+  }, { behavior: 'immediate' });
 }
 
 export function createTroopRecruitment(
@@ -1801,7 +1789,8 @@ export function createTroopRecruitment(
       kind: settlements.kind,
     })
       .from(settlements)
-      .where(eq(settlements.realmId, realmId))
+      .innerJoin(territories, eq(settlements.territoryId, territories.id))
+      .where(and(eq(settlements.realmId, realmId), eq(territories.gameId, gameId)))
       .all();
 
     const economicSettlements = realmSettlements.filter((settlement) => settlement.kind === 'settlement');
@@ -1887,9 +1876,11 @@ export function createTroopRecruitment(
     if (input.garrisonSettlementId) {
       const settlement = tx.select({ id: settlements.id, kind: settlements.kind })
         .from(settlements)
+        .innerJoin(territories, eq(settlements.territoryId, territories.id))
         .where(and(
           eq(settlements.id, input.garrisonSettlementId),
           eq(settlements.realmId, realmId),
+          eq(territories.gameId, gameId),
         ))
         .get();
 
@@ -2144,7 +2135,7 @@ export function prepareRealmShipConstruction(
     );
   }
 
-  const settlement = loadSettlement(database, settlementId);
+  const settlement = loadSettlement(database, gameId, settlementId);
   if (!settlement || settlement.realmId !== realmId) {
     throw new RuleValidationError(
       'Construction settlement not found for this realm',
@@ -2215,59 +2206,31 @@ export async function createTradeRoute(
   options: { database?: DatabaseExecutor; idGenerator?: IdGenerator } = {},
 ) {
   const database = options.database ?? defaultDb;
-  const realm1Id = input.realm1Id ?? null;
-  const realm2Id = input.realm2Id ?? null;
-  const settlement1 = loadSettlement(database, input.settlement1Id ?? null);
-  const settlement2 = loadSettlement(database, input.settlement2Id ?? null);
-  const territory1 = loadTerritory(database, gameId, settlement1?.territoryId ?? null);
-  const territory2 = loadTerritory(database, gameId, settlement2?.territoryId ?? null);
-  const settlement1Buildings = settlement1
-    ? database.select({ type: buildings.type })
-      .from(buildings)
-      .where(and(
-        eq(buildings.settlementId, settlement1.id),
-        eq(buildings.constructionTurnsRemaining, 0),
-        eq(buildings.isOperational, true),
-      ))
-      .all()
-      .map((row) => row.type as BuildingType)
-    : [];
-  const settlement2Buildings = settlement2
-    ? database.select({ type: buildings.type })
-      .from(buildings)
-      .where(and(
-        eq(buildings.settlementId, settlement2.id),
-        eq(buildings.constructionTurnsRemaining, 0),
-        eq(buildings.isOperational, true),
-      ))
-      .all()
-      .map((row) => row.type as BuildingType)
-    : [];
-  const realm1Products = realm1Id ? loadTradeProductsForRealm(database, realm1Id) : [];
-  const realm2Products = realm2Id ? loadTradeProductsForRealm(database, realm2Id) : [];
+  return database.transaction((tx) => {
+    const { realm1Id, realm2Id } = input;
+    if (realm1Id && realm2Id && realm1Id !== realm2Id) {
+      const endpoints = tx.select({ id: realms.id }).from(realms)
+        .where(and(eq(realms.gameId, gameId), inArray(realms.id, [realm1Id, realm2Id]))).all();
+      if (endpoints.length !== 2) {
+        throw new RuleValidationError('Trade route realm not found', 404, 'trade_route_realm_not_found');
+      }
+    }
+    const settlement1 = loadSettlement(tx, gameId, input.settlement1Id);
+    const settlement2 = loadSettlement(tx, gameId, input.settlement2Id);
+    const needsPorts = input.pathMode != null && input.pathMode !== 'land';
+    const prepared = prepareTradeRouteCreation(input, {
+      gameId,
+      realm1Id: realm1Id ?? '',
+      realm2Id: realm2Id ?? '',
+      settlement1,
+      settlement2,
+      territory1: loadTerritory(tx, gameId, settlement1?.territoryId),
+      territory2: loadTerritory(tx, gameId, settlement2?.territoryId),
+      settlement1Buildings: needsPorts ? loadOperationalSettlementBuildingTypes(tx, settlement1?.id) : [],
+      settlement2Buildings: needsPorts ? loadOperationalSettlementBuildingTypes(tx, settlement2?.id) : [],
+    }, options.idGenerator);
 
-  const prepared = prepareTradeRouteCreation(input, {
-    gameId,
-    realm1Id: realm1Id ?? '',
-    realm2Id: realm2Id ?? '',
-    settlement1: settlement1 ? {
-      id: settlement1.id,
-      realmId: settlement1.realmId,
-      territoryId: settlement1.territoryId,
-    } : null,
-    settlement2: settlement2 ? {
-      id: settlement2.id,
-      realmId: settlement2.realmId,
-      territoryId: settlement2.territoryId,
-    } : null,
-    territory1,
-    territory2,
-    settlement1Buildings,
-    settlement2Buildings,
-    realm1Products,
-    realm2Products,
-  }, options.idGenerator);
-
-  database.insert(tradeRoutes).values(prepared.row).run();
-  return prepared;
+    tx.insert(tradeRoutes).values(prepared.row).run();
+    return prepared;
+  }, { behavior: 'immediate' });
 }

@@ -28,7 +28,7 @@ export async function GET(
 ) {
   try {
     const { gameId } = await params;
-    await requireGameParticipant(gameId);
+    const { isGm, realmId } = await requireGameParticipant(gameId);
     const gameMap = await db.select().from(gameMaps).where(eq(gameMaps.gameId, gameId)).get();
 
     if (!gameMap) {
@@ -49,7 +49,9 @@ export async function GET(
 
     const hexIds = hexes.map((hex) => hex.id);
     const territoryIds = territoryList.map((territory) => territory.id);
-    const realmIds = realmList.map((realm) => realm.id);
+    const visibleMilitaryRealmIds = isGm
+      ? realmList.map((realm) => realm.id)
+      : realmId && realmList.some((realm) => realm.id === realmId) ? [realmId] : [];
 
     const [features, settlementList, armyList, fleetList] = await Promise.all([
       hexIds.length > 0
@@ -58,11 +60,11 @@ export async function GET(
       territoryIds.length > 0
         ? await db.select().from(settlements).where(inArray(settlements.territoryId, territoryIds))
         : [],
-      realmIds.length > 0
-        ? await db.select().from(armies).where(inArray(armies.realmId, realmIds))
+      visibleMilitaryRealmIds.length > 0
+        ? await db.select().from(armies).where(inArray(armies.realmId, visibleMilitaryRealmIds))
         : [],
-      realmIds.length > 0
-        ? await db.select().from(fleets).where(inArray(fleets.realmId, realmIds))
+      visibleMilitaryRealmIds.length > 0
+        ? await db.select().from(fleets).where(inArray(fleets.realmId, visibleMilitaryRealmIds))
         : [],
     ]);
 

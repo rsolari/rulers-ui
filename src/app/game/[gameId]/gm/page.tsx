@@ -48,7 +48,6 @@ interface Game {
   initState: GameInitState;
   gmSetupState: string;
   gmCode?: string;
-  playerCode?: string;
 }
 
 interface TurmoilSourceDto {
@@ -738,17 +737,6 @@ export default function GMDashboard() {
         <Link href={`/game/${gameId}/map`}>
           <Button variant="outline">Map</Button>
         </Link>
-        <Button
-          variant="outline"
-          onClick={() => {
-            const a = document.createElement('a');
-            a.href = `/api/game/${gameId}/export`;
-            a.download = '';
-            a.click();
-          }}
-        >
-          Export Database
-        </Button>
       </div>
 
       {!isActive && (

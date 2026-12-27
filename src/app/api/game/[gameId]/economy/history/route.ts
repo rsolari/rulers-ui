@@ -1,64 +1,18 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { ValidationError } from '@/lib/api-errors';
-import { requireRealmOwner, resolveSessionFromCookies } from '@/lib/auth';
 import { getEconomyHistory } from '@/lib/economy-service';
-import { handleApiError } from '@/lib/route-handler';
-import type { Season } from '@/types/game';
+import { createRouteHandler } from '@/lib/route-handler';
+import { turnSeasonSchema } from '@/lib/turn-action-input';
+import { parseTurnQuery, realmQuerySchema, requireTurnRealm, requireTurnSession } from '../../turn/request';
 
-const seasonSchema = z.enum(['Spring', 'Summer', 'Autumn', 'Winter']);
+const historyQuerySchema = realmQuerySchema.extend({
+  year: z.string().regex(/^-?\d+$/, 'Invalid year parameter').transform(Number).pipe(z.int()).optional(),
+  season: turnSeasonSchema.optional(),
+});
 
-export async function GET(
-  request: Request,
-  { params }: { params: Promise<{ gameId: string }> },
-) {
-  try {
-    const { gameId } = await params;
-    const url = new URL(request.url);
-    const session = await resolveSessionFromCookies();
-    const requestedRealmId = url.searchParams.get('realmId');
-    const effectiveRealmId = session.gameId === gameId && session.role === 'player'
-      ? session.realmId
-      : requestedRealmId;
-
-    if (session.gameId === gameId && session.role === 'player' && !effectiveRealmId) {
-      return NextResponse.json({ error: 'Realm access required' }, { status: 403 });
-    }
-
-    if (!effectiveRealmId) {
-      return NextResponse.json({ error: 'realmId required' }, { status: 400 });
-    }
-
-    await requireRealmOwner(gameId, effectiveRealmId);
-
-    const yearParam = url.searchParams.get('year');
-    const seasonParam = url.searchParams.get('season');
-
-    let year: number | undefined;
-    if (yearParam !== null) {
-      const parsedYear = Number(yearParam);
-      if (!yearParam.trim() || !Number.isInteger(parsedYear)) {
-        throw new ValidationError('Invalid year parameter');
-      }
-      year = parsedYear;
-    }
-
-    let season: Season | undefined;
-    if (seasonParam !== null) {
-      const parsedSeason = seasonSchema.safeParse(seasonParam);
-      if (!parsedSeason.success) {
-        throw new ValidationError('Invalid season parameter');
-      }
-      season = parsedSeason.data;
-    }
-
-    const result = getEconomyHistory(gameId, effectiveRealmId, {
-      year,
-      season,
-    });
-
-    return NextResponse.json(result);
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
+export const GET = createRouteHandler<{ gameId: string }>(async (request, { params: { gameId } }) => {
+  const session = await requireTurnSession(gameId);
+  const { realmId: requestedRealmId, year, season } = parseTurnQuery(request, historyQuerySchema);
+  const realmId = await requireTurnRealm(gameId, session, session.role === 'gm' ? requestedRealmId : undefined);
+  return NextResponse.json(getEconomyHistory(gameId, realmId, { year, season }));
+});

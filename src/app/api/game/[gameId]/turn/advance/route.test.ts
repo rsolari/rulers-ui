@@ -12,7 +12,8 @@ vi.mock('@/lib/economy-service', () => ({
   isEconomyResolutionError: mocks.isEconomyResolutionError,
 }));
 
-vi.mock('@/lib/auth', () => ({
+vi.mock('@/lib/auth', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/auth')>(),
   requireGM: mocks.requireGM,
   isAuthError: mocks.isAuthError,
 }));
@@ -35,6 +36,22 @@ describe('POST /api/game/[gameId]/turn/advance', () => {
 
     expect(response.status).toBe(404);
     await expect(response.json()).resolves.toEqual({ error: 'Game not found' });
+    expect(mocks.advanceGameTurn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { body: '{' },
+    { body: '{"expectedYear":"2"}' },
+    { body: '{"expectedSeason":"Monsoon"}' },
+    { headers: [['Idempotency-Key', 'one'], ['Idempotency-Key', 'two']] },
+  ] satisfies RequestInit[])('rejects an invalid advance request before advancing', async (init) => {
+    mocks.requireGM.mockResolvedValue({ id: 'game-1' });
+    const response = await POST(new Request('http://localhost/api/game/game-1/turn/advance', {
+      method: 'POST', ...init,
+    }), { params: Promise.resolve({ gameId: 'game-1' }) });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ code: 'validation_error' });
     expect(mocks.advanceGameTurn).not.toHaveBeenCalled();
   });
 

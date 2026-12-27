@@ -334,7 +334,7 @@ export async function recomputeGameInitState(gameId: string) {
     .set({
       initState: nextInitState,
     })
-    .where(eq(games.id, gameId));
+    .where(and(eq(games.id, gameId), eq(games.initState, game.initState)));
 
   return db.select().from(games).where(eq(games.id, gameId)).get();
 }

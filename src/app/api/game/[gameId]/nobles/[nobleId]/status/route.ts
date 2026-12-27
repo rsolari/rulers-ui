@@ -1,9 +1,15 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { z } from 'zod';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { and, eq } from 'drizzle-orm';
 import { db } from '@/db';
 import { nobles, realms } from '@/db/schema';
 import { requireGM } from '@/lib/auth';
+
+
+const statusSchema = z.object({
+  gmStatusText: z.string({ error: 'gmStatusText must be a string or null' }).nullable(),
+});
 
 export async function PATCH(
   request: Request,
@@ -11,16 +17,8 @@ export async function PATCH(
 ) {
   try {
     const { gameId, nobleId } = await params;
-    const body = await request.json();
-
     await requireGM(gameId);
-
-    if (
-      !Object.prototype.hasOwnProperty.call(body, 'gmStatusText')
-      || (body.gmStatusText !== null && typeof body.gmStatusText !== 'string')
-    ) {
-      return NextResponse.json({ error: 'gmStatusText must be a string or null' }, { status: 400 });
-    }
+    const body = await parseJsonBody(request, statusSchema);
 
     const noble = await db.select({ id: nobles.id })
       .from(nobles)
@@ -44,8 +42,6 @@ export async function PATCH(
       gmStatusText: body.gmStatusText,
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

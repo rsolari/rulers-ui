@@ -7,7 +7,8 @@ const mocks = vi.hoisted(() => ({
   getEconomyProjection: vi.fn(),
 }));
 
-vi.mock('@/lib/auth', () => ({
+vi.mock('@/lib/auth', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/auth')>(),
   resolveSessionFromCookies: mocks.resolveSessionFromCookies,
   requireRealmOwner: mocks.requireRealmOwner,
   isAuthError: mocks.isAuthError,
@@ -58,7 +59,7 @@ describe('GET /api/game/[gameId]/economy/projection', () => {
     );
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: 'realmId required' });
+    await expect(response.json()).resolves.toMatchObject({ error: 'realmId required', code: 'validation_error' });
   });
 
   it('uses the player realm from session and enforces ownership', async () => {

@@ -33,11 +33,6 @@ export default function LandingPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       setCreatedGame(data);
-      await fetch(`/api/game/${data.id}/join`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: data.gmCode }),
-      });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to create game');
     } finally {
@@ -219,11 +214,11 @@ export default function LandingPage() {
                 <div className="flex flex-col gap-5">
                   <Input
                     label="Claim or GM Code"
-                    placeholder="HEXAR4"
+                    placeholder="Enter your invite code"
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                     onKeyDown={(e) => e.key === 'Enter' && handleJoinGame()}
-                    maxLength={6}
+                    maxLength={12}
                     className="text-center text-[22px] tracking-[0.3em] font-display uppercase"
                   />
                   {error && <p className="text-red-500 text-sm font-body">{error}</p>}

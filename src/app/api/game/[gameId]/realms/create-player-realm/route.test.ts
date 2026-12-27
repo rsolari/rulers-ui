@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => {
         where: () => ({
           run: () => {
             operations.push({ kind: 'update', table, values });
+            return { changes: 1 };
           },
         }),
       }),

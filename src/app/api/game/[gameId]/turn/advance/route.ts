@@ -1,35 +1,25 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { advanceGameTurn } from '@/lib/economy-service';
-import { requireGM } from '@/lib/auth';
-import type { Season } from '@/types/game';
+import { AuthError, requireGM } from '@/lib/auth';
+import { createRouteHandler } from '@/lib/route-handler';
+import { turnSeasonSchema } from '@/lib/turn-action-input';
+import { parseOptionalTurnBody } from '../request';
 
-export async function POST(
-  request: Request,
-  { params }: { params: Promise<{ gameId: string }> }
-) {
-  try {
-    const { gameId } = await params;
-    await requireGM(gameId);
-    const rawBody = await request.text();
-    const body = rawBody.length > 0 ? JSON.parse(rawBody) as {
-      expectedYear?: number;
-      expectedSeason?: Season;
-      idempotencyKey?: string;
-    } : {};
-    const result = advanceGameTurn(gameId, {
-      expectedYear: body.expectedYear,
-      expectedSeason: body.expectedSeason,
-      idempotencyKey: body.idempotencyKey ?? request.headers.get('Idempotency-Key'),
-    });
-    if (!result) {
-      return NextResponse.json({ error: 'Game not found' }, { status: 404 });
-    }
+const idempotencyKeySchema = z.string().max(255)
+  .refine((key) => key.trim().length > 0 && !/\p{Cc}/u.test(key), 'Invalid idempotency key');
+const idempotencyHeaderSchema = idempotencyKeySchema.refine((key) => !key.includes(','), 'Expected one Idempotency-Key header');
+const advanceTurnSchema = z.strictObject({
+  expectedYear: z.int().optional(),
+  expectedSeason: turnSeasonSchema.optional(),
+  idempotencyKey: idempotencyKeySchema.optional(),
+});
 
-    return NextResponse.json(result);
-  } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
-  }
-}
+export const POST = createRouteHandler<{ gameId: string }>(async (request, { params: { gameId } }) => {
+  await requireGM(gameId);
+  const { expectedYear, expectedSeason, idempotencyKey } = await parseOptionalTurnBody(request, advanceTurnSchema);
+  const headerKey = idempotencyHeaderSchema.nullable().parse(request.headers.get('Idempotency-Key'));
+  const result = advanceGameTurn(gameId, { expectedYear, expectedSeason, idempotencyKey: idempotencyKey ?? headerKey });
+  if (!result) throw new AuthError('Game not found', 404);
+  return NextResponse.json(result);
+});

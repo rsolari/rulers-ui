@@ -216,7 +216,7 @@ describe('PATCH /api/game/[gameId]/nobles/[nobleId]', () => {
     });
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: 'reasonSkill must be an integer between 0 and 5' });
+    await expect(response.json()).resolves.toMatchObject({ error: 'reasonSkill must be an integer between 0 and 5', code: 'validation_error' });
     expect(dbMocks.update).not.toHaveBeenCalled();
   });
 });

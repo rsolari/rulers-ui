@@ -1,8 +1,12 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { requireGame, requireOwnedRealmAccess } from '@/lib/auth';
 import { designateHeir } from '@/lib/game-logic/governance';
+
+import { idSchema, officeAssignmentSchema } from '../schemas';
+
+const heirSchema = officeAssignmentSchema.extend({ realmId: idSchema });
 
 export async function POST(
   request: Request,
@@ -10,7 +14,7 @@ export async function POST(
 ) {
   try {
     const { gameId } = await params;
-    const body = await request.json();
+    const body = await parseJsonBody(request, heirSchema);
     await requireOwnedRealmAccess(gameId, body.realmId);
 
     const game = await requireGame(gameId);
@@ -28,8 +32,6 @@ export async function POST(
       heirNobleId: result?.id ?? null,
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

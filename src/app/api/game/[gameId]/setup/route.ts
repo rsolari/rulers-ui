@@ -1,51 +1,51 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { eq } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { db } from '@/db';
 import { buildings, games, playerSlots, realms, resourceSites, settlements, territories } from '@/db/schema';
-import { apiErrorResponse } from '@/lib/api-errors';
+import { ValidationError } from '@/lib/api-errors';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
+import { governmentTypeSchema, resourceRaritySchema, resourceTypeSchema, settlementSizeSchema, traditionsSchema } from '@/lib/world-input-schemas';
 import { generateGameCode, requireGM, requireInitState } from '@/lib/auth';
 import { calculateRealmStartingTreasury, initializeRealmCapital } from '@/lib/game-logic/realm-bootstrap';
 import { getStartingSettlementFortifications } from '@/lib/game-logic/starting-fortifications';
 import {
   DEFAULT_CURATED_MAP_KEY,
-  getActiveCuratedMapTerritories,
   getCuratedMapDefinition,
   importCuratedGameMap,
+  isCuratedMapKey,
 } from '@/lib/game-logic/maps';
 import { buildCuratedTerritoryMapData, getPreferredTerritoryHexIds } from '@/lib/maps/territory-map';
-import type { GovernmentType, ResourceRarity, ResourceType, Season, SettlementSize, Tradition } from '@/types/game';
+import type { Season } from '@/types/game';
 
-type OwnershipKind = 'player' | 'npc' | 'neutral';
+const ownershipKindSchema = z.enum(['player', 'npc', 'neutral']);
+const setupRequestSchema = z.strictObject({
+  mapKey: z.string().refine(isCuratedMapKey, 'Unknown curated map key').optional(),
+  territories: z.array(z.strictObject({
+    name: z.string().trim().min(1, 'Each territory requires a name'),
+    description: z.string().optional(),
+    type: z.enum(['Realm', 'Neutral']),
+    resources: z.array(z.strictObject({
+      resourceType: resourceTypeSchema,
+      rarity: resourceRaritySchema.optional(),
+      settlement: z.strictObject({
+        hexKey: z.string().trim().min(1, 'Starting settlements require a map hex placement'),
+        name: z.string().trim().min(1, 'Settlement name is required'),
+        size: settlementSizeSchema.optional(),
+      }),
+    })).optional(),
+    owner: z.strictObject({
+      kind: ownershipKindSchema,
+      displayName: z.string().optional(),
+      realmName: z.string().optional(),
+      governmentType: governmentTypeSchema.optional(),
+      traditions: traditionsSchema.optional(),
+    }).optional(),
+  })).optional(),
+});
 
-interface SetupResourceInput {
-  resourceType: ResourceType;
-  rarity: ResourceRarity;
-  settlement: {
-    hexKey?: string | null;
-    name: string;
-    size: SettlementSize;
-  };
-}
-
-interface SetupTerritoryInput {
-  name: string;
-  description?: string;
-  type: 'Realm' | 'Neutral';
-  resources?: SetupResourceInput[];
-  owner?: {
-    kind: OwnershipKind;
-    displayName?: string;
-    realmName?: string;
-    governmentType?: GovernmentType;
-    traditions?: Tradition[];
-  };
-}
-
-interface SetupRequestBody {
-  mapKey?: string;
-  territories?: SetupTerritoryInput[];
-}
+type OwnershipKind = z.infer<typeof ownershipKindSchema>;
 
 async function generateUniqueClaimCode(usedCodes: Set<string>) {
   let claimCode = generateGameCode();
@@ -67,11 +67,14 @@ export async function POST(
     await requireGM(gameId);
     await requireInitState(gameId, 'gm_world_setup');
 
-    const body = await request.json() as SetupRequestBody;
+    const body = await parseJsonBody(request, setupRequestSchema);
     const mapKey = body.mapKey ?? DEFAULT_CURATED_MAP_KEY;
     const curatedMapDefinition = getCuratedMapDefinition(mapKey);
-    const territoryInputs = Array.isArray(body.territories) ? body.territories as SetupTerritoryInput[] : [];
-    const curatedTerritories = getActiveCuratedMapTerritories(mapKey, territoryInputs.length);
+    const territoryInputs = body.territories ?? [];
+    const curatedTerritories = curatedMapDefinition.territories;
+    if (territoryInputs.length > curatedTerritories.length) {
+      throw new ValidationError(`Map "${mapKey}" supports at most ${curatedTerritories.length} territories.`);
+    }
     const game = await db.select({
       currentYear: games.currentYear,
       currentSeason: games.currentSeason,
@@ -83,12 +86,6 @@ export async function POST(
 
     if (!game) {
       return NextResponse.json({ error: 'Game not found' }, { status: 404 });
-    }
-
-    for (const territory of territoryInputs) {
-      if (!territory?.name) {
-        return NextResponse.json({ error: 'Each territory requires a name' }, { status: 400 });
-      }
     }
 
     const ownershipByIndex = new Map<number, { kind: OwnershipKind; realmId: string | null }>();
@@ -196,28 +193,14 @@ export async function POST(
         const usedHexIds = new Set<string>();
 
         for (const resource of territory.resources || []) {
-          const settlementHexKey = resource.settlement.hexKey?.trim() ?? '';
-          if (!settlementHexKey) {
-            throw Object.assign(
-              new Error(`Each starting settlement in ${territory.name} requires a map hex placement.`),
-              { status: 400 }
-            );
-          }
-
-          const settlementHexId = importedMap.hexIdsByCoordKey.get(settlementHexKey) ?? null;
+          const settlementHexId = importedMap.hexIdsByCoordKey.get(resource.settlement.hexKey);
 
           if (!settlementHexId || !territoryHexIds.has(settlementHexId)) {
-            throw Object.assign(
-              new Error(`Settlement ${resource.settlement.name} must be placed on a land hex in ${territory.name}.`),
-              { status: 400 }
-            );
+            throw new ValidationError(`Settlement ${resource.settlement.name} must be placed on a land hex in ${territory.name}.`);
           }
 
           if (usedHexIds.has(settlementHexId)) {
-            throw Object.assign(
-              new Error(`Starting settlements in ${territory.name} cannot share the same hex.`),
-              { status: 400 }
-            );
+            throw new ValidationError(`Starting settlements in ${territory.name} cannot share the same hex.`);
           }
 
           usedHexIds.add(settlementHexId);
@@ -303,10 +286,7 @@ export async function POST(
             .find((hexId): hexId is string => Boolean(hexId && !usedHexIds.has(hexId)));
 
           if (!capitalHexId) {
-            throw Object.assign(
-              new Error(`Unable to place an NPC capital for ${territory.name}; no open land hexes remain.`),
-              { status: 400 }
-            );
+            throw new ValidationError(`Unable to place an NPC capital for ${territory.name}; no open land hexes remain.`);
           }
 
           const capitalSettlementId = uuid();
@@ -369,20 +349,6 @@ export async function POST(
       success: true,
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-
-    if (
-      typeof error === 'object'
-      && error !== null
-      && 'status' in error
-      && error.status === 400
-      && 'message' in error
-      && typeof error.message === 'string'
-    ) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
-    }
-
-    throw error;
+    return handleApiError(error);
   }
 }

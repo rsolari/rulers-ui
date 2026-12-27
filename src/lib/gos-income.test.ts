@@ -20,7 +20,6 @@ describe('seedGosStartingTreasuries', () => {
       id: 'game-1',
       name: 'Game',
       gmCode: 'GM1234',
-      playerCode: 'PL1234',
     }).run();
     db.insert(schema.realms).values({
       id: 'realm-1',
@@ -96,7 +95,7 @@ type TestDB = ReturnType<typeof createTestDatabase>;
 
 function seedGame(db: TestDB) {
   db.insert(schema.games).values({
-    id: 'g1', name: 'Game', gmCode: 'GM', playerCode: 'PL',
+    id: 'g1', name: 'Game', gmCode: 'GM',
   }).run();
   db.insert(schema.realms).values([
     { id: 'r1', gameId: 'g1', name: 'Alpha', governmentType: 'Monarch' },

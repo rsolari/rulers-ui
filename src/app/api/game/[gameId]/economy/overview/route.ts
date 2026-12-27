@@ -1,26 +1,11 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
-import { requireGM } from '@/lib/auth';
+import { AuthError, requireGM } from '@/lib/auth';
 import { getEconomyOverview } from '@/lib/economy-service';
+import { createRouteHandler } from '@/lib/route-handler';
 
-export async function GET(
-  _request: Request,
-  { params }: { params: Promise<{ gameId: string }> }
-) {
-  try {
-    const { gameId } = await params;
-    await requireGM(gameId);
-
-    const result = getEconomyOverview(gameId);
-
-    if (!result) {
-      return NextResponse.json({ error: 'Game not found' }, { status: 404 });
-    }
-
-    return NextResponse.json({ realms: result.realms });
-  } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
-  }
-}
+export const GET = createRouteHandler<{ gameId: string }>(async (_request, { params: { gameId } }) => {
+  await requireGM(gameId);
+  const result = getEconomyOverview(gameId);
+  if (!result) throw new AuthError('Game not found', 404);
+  return NextResponse.json({ realms: result.realms });
+});

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => {
     values: Record<string, unknown>;
   }> = [];
 
+  const affectedGames = vi.fn(() => ({ changes: 1 }));
   const db = {
     transaction: vi.fn((callback: (tx: unknown) => unknown) => callback(db)),
     update: vi.fn((table: unknown) => ({
@@ -14,6 +15,7 @@ const mocks = vi.hoisted(() => {
         where: () => ({
           run: () => {
             operations.push({ table, values });
+            return affectedGames();
           },
         }),
       }),
@@ -23,6 +25,7 @@ const mocks = vi.hoisted(() => {
   return {
     db,
     operations,
+    affectedGames,
   };
 });
 
@@ -101,6 +104,16 @@ describe('POST /api/game/[gameId]/start', () => {
     await expect(response.json()).resolves.toEqual({ error: 'Game has already started' });
     expect(readinessMocks.getGameSetupReadiness).not.toHaveBeenCalled();
     expect(mocks.operations).toEqual([]);
+  });
+
+  it('does not seed treasuries if another request already started the game', async () => {
+    readinessMocks.getGameSetupReadiness.mockResolvedValue({ canStart: true });
+    mocks.affectedGames.mockReturnValueOnce({ changes: 0 });
+    const response = await POST(new Request('http://localhost/api/game/game-1/start', { method: 'POST' }), {
+      params: Promise.resolve({ gameId: 'game-1' }),
+    });
+    expect(response.status).toBe(409);
+    expect(gosIncomeMocks.seedGosStartingTreasuries).not.toHaveBeenCalled();
   });
 
   it('starts the game only when every player setup checklist is complete', async () => {

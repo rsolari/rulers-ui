@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { z } from 'zod';
 import { db } from '@/db';
-import { armies, fleets, gosRealmMemberships, guildsOrdersSocieties, nobleFamilies, nobles, realms, settlements } from '@/db/schema';
+import { armies, fleets, gosRealmMemberships, guildsOrdersSocieties, nobleFamilies, nobles, realms, settlements, territories } from '@/db/schema';
 import { recomputeGameInitState } from '@/lib/game-init-state';
 import { ESTATE_COSTS } from '@/lib/game-logic/constants';
 import { getDisplayEstateLevelsForRealm, getPaidEstateLevelsForRealm } from '@/lib/game-logic/governance';
@@ -64,7 +64,9 @@ export async function GET(
         kind: settlements.kind,
         size: settlements.size,
         governingNobleId: settlements.governingNobleId,
-      }).from(settlements).where(eq(settlements.realmId, realmId)),
+      }).from(settlements)
+        .innerJoin(territories, eq(territories.id, settlements.territoryId))
+        .where(and(eq(settlements.realmId, realmId), eq(territories.gameId, gameId))),
       db.select({
         id: armies.id,
         name: armies.name,
@@ -82,7 +84,8 @@ export async function GET(
       })
         .from(guildsOrdersSocieties)
         .innerJoin(gosRealmMemberships, eq(gosRealmMemberships.gosId, guildsOrdersSocieties.id))
-        .where(eq(gosRealmMemberships.realmId, realmId)),
+        .innerJoin(realms, eq(realms.id, guildsOrdersSocieties.ownerRealmId))
+        .where(and(eq(gosRealmMemberships.realmId, realmId), eq(realms.gameId, gameId))),
     ]);
 
     const governsByNobleId = new Map<string, string[]>();

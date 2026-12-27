@@ -15,7 +15,7 @@ import type { BuildingSize, BuildingType } from '@/types/game';
 
 const BUILDING_SIZE_VALUES = ['Tiny', 'Small', 'Medium', 'Large', 'Colossal'] as const;
 
-const createSettlementBuildingSchema = z.object({
+const createSettlementBuildingSchema = z.strictObject({
   type: z.string().min(1),
   technicalKnowledgeKey: z.string().min(1).nullable().optional(),
   material: z.string().min(1).nullable().optional(),
@@ -26,7 +26,7 @@ const createSettlementBuildingSchema = z.object({
   instant: z.boolean().optional(),
 });
 
-const deleteSettlementBuildingSchema = z.object({
+const deleteSettlementBuildingSchema = z.strictObject({
   buildingId: z.string().min(1, 'buildingId required'),
 });
 
@@ -118,6 +118,9 @@ export async function GET(
       return NextResponse.json([]);
     }
 
+    if (!settlement.realmId) {
+      return NextResponse.json({ error: 'Settlement is not attached to a realm' }, { status: 409 });
+    }
     const { realmId } = await requireOwnedRealmAccess(gameId, settlement.realmId);
 
     const options = getBuildingConstructionOptions(gameId, realmId, settlementId);
@@ -144,6 +147,9 @@ export async function POST(
       return NextResponse.json({ error: 'Forts, castles, and watchtowers do not have building slots' }, { status: 409 });
     }
 
+    if (!settlement.realmId) {
+      return NextResponse.json({ error: 'Settlement is not attached to a realm' }, { status: 409 });
+    }
     const { session } = await requireOwnedRealmAccess(gameId, settlement.realmId);
     const isGm = session.role === 'gm' && session.gameId === gameId;
 
@@ -207,6 +213,9 @@ export async function DELETE(
       return NextResponse.json({ error: 'Settlement not found' }, { status: 404 });
     }
 
+    if (!settlement.realmId) {
+      return NextResponse.json({ error: 'Settlement is not attached to a realm' }, { status: 409 });
+    }
     await requireOwnedRealmAccess(gameId, settlement.realmId);
 
     const building = await db.select({

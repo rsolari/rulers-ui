@@ -1,4 +1,4 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { handleApiError } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { requirePlayerSlot } from '@/lib/auth';
 import { getGameSetupReadiness, recomputeGameInitState } from '@/lib/game-init-state';
@@ -40,8 +40,6 @@ export async function POST(
       checklist: playerStatus.checklist,
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

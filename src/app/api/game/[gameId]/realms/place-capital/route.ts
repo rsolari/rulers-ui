@@ -1,13 +1,23 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { and, eq, inArray } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { db } from '@/db';
 import { buildings, games, industries, realms, resourceSites, settlements, territories } from '@/db/schema';
-import { apiErrorResponse } from '@/lib/api-errors';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
+import { entityIdSchema, settlementSizeSchema } from '@/lib/world-input-schemas';
 import { requireGM } from '@/lib/auth';
 import { isSettlementHexAvailable } from '@/lib/game-logic/maps';
 import { calculateRealmStartingTreasury, initializeRealmCapital } from '@/lib/game-logic/realm-bootstrap';
 import type { Season } from '@/types/game';
+
+const placeCapitalSchema = z.strictObject({
+  realmId: entityIdSchema,
+  territoryId: entityIdSchema,
+  hexId: entityIdSchema,
+  capitalName: z.string().trim().min(1, 'Capital name is required'),
+  capitalSize: settlementSizeSchema.default('City'),
+});
 
 export async function POST(
   request: Request,
@@ -16,16 +26,7 @@ export async function POST(
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    const body = await request.json();
-
-    const { realmId, territoryId, hexId, capitalName, capitalSize } = body;
-
-    if (!realmId || !territoryId || !hexId || !capitalName) {
-      return NextResponse.json(
-        { error: 'realmId, territoryId, hexId, and capitalName are required' },
-        { status: 400 },
-      );
-    }
+    const { realmId, territoryId, hexId, capitalName, capitalSize } = await parseJsonBody(request, placeCapitalSchema);
 
     const realm = await db.select({
       id: realms.id,
@@ -99,7 +100,6 @@ export async function POST(
         .all()
       : [];
     const capitalSettlementId = uuid();
-    const trimmedCapitalName = capitalName.trim();
     const startingTreasury = realm.treasury === 0
       ? calculateRealmStartingTreasury({
         realmId,
@@ -110,8 +110,8 @@ export async function POST(
         resourceSites: territoryResourceSites,
         industries: territoryIndustries,
         capitalSettlementId,
-        capitalName: trimmedCapitalName,
-        capitalSize: capitalSize || 'City',
+        capitalName,
+        capitalSize,
         currentYear: game.currentYear,
         currentSeason: game.currentSeason as Season,
         traditions,
@@ -130,9 +130,9 @@ export async function POST(
         realmId,
         territoryId,
         capitalHexId: hexId,
-        capitalName: trimmedCapitalName,
+        capitalName,
         capitalSettlementId,
-        capitalSize: capitalSize || 'City',
+        capitalSize,
         traditions,
       });
 
@@ -144,7 +144,7 @@ export async function POST(
       }
 
       return capitalResult;
-    });
+    }, { behavior: 'immediate' });
 
     if (!result) {
       return NextResponse.json({ error: 'Realm already has a capital' }, { status: 409 });
@@ -152,11 +152,9 @@ export async function POST(
 
     return NextResponse.json({
       capitalSettlementId: result.capitalSettlementId,
-      capitalName: trimmedCapitalName,
+      capitalName,
     }, { status: 201 });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

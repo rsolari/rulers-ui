@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { and, eq } from 'drizzle-orm';
 import { db } from '@/db';
-import { nobleTitles } from '@/db/schema';
+import { nobleTitles, realms } from '@/db/schema';
 import { requireGM } from '@/lib/auth';
-import { apiErrorResponse } from '@/lib/api-errors';
-import { createGovernanceEvent } from '@/lib/game-logic/nobles';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
+import { createGovernanceEvent, GovernanceError } from '@/lib/game-logic/nobles';
+import { datedNotesSchema } from '../../../governance/schemas';
 
 export async function POST(
   request: Request,
@@ -12,17 +13,19 @@ export async function POST(
 ) {
   try {
     const { gameId, titleId } = await params;
-    const body = await request.json();
     await requireGM(gameId);
+    const body = await parseJsonBody(request, datedNotesSchema);
 
     const title = db.transaction((tx) => {
-      const current = tx.select().from(nobleTitles)
-        .where(and(eq(nobleTitles.id, titleId), eq(nobleTitles.gameId, gameId)))
+      const result = tx.select({ title: nobleTitles }).from(nobleTitles)
+        .innerJoin(realms, eq(realms.id, nobleTitles.realmId))
+        .where(and(eq(nobleTitles.id, titleId), eq(nobleTitles.gameId, gameId), eq(realms.gameId, gameId)))
         .get();
 
-      if (!current) {
-        throw new Error('Title not found');
+      if (!result) {
+        throw new GovernanceError('Title not found', 404);
       }
+      const current = result.title;
 
       tx.update(nobleTitles)
         .set({
@@ -43,6 +46,7 @@ export async function POST(
         nobleId: current.nobleId,
         settlementId: current.settlementId,
         armyId: current.armyId,
+        fleetId: current.fleetId,
         gosId: current.gosId,
         description: body.notes?.trim() || `${current.label} was revoked.`,
       });
@@ -52,11 +56,6 @@ export async function POST(
 
     return NextResponse.json({ titleId: title.id, isActive: false });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-
-    const message = error instanceof Error ? error.message : 'Failed to revoke title';
-    const status = message === 'Title not found' ? 404 : 500;
-    return NextResponse.json({ error: message }, { status });
+    return handleApiError(error);
   }
 }

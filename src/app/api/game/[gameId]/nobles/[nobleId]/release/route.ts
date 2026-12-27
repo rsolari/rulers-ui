@@ -1,8 +1,10 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { requireGM } from '@/lib/auth';
 import { releaseNoble } from '@/lib/game-logic/governance';
+
+import { datedNotesSchema } from '../../../governance/schemas';
 
 export async function POST(
   request: Request,
@@ -10,8 +12,8 @@ export async function POST(
 ) {
   try {
     const { gameId, nobleId } = await params;
-    const body = await request.json();
     await requireGM(gameId);
+    const body = await parseJsonBody(request, datedNotesSchema);
 
     db.transaction((tx) => releaseNoble(tx, {
       gameId,
@@ -23,8 +25,6 @@ export async function POST(
 
     return NextResponse.json({ nobleId, isPrisoner: false });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

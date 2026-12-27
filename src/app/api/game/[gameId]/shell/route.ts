@@ -4,7 +4,7 @@ import { db } from '@/db';
 import { games, playerSlots, realms } from '@/db/schema';
 import { resolveSessionFromCookies } from '@/lib/auth';
 import { getGameSetupReadiness } from '@/lib/game-init-state';
-import { toPublicGame } from '@/lib/dto';
+import { toGameDto } from '@/lib/dto';
 import type { GameShellDto, GameShellRealmDto } from '@/types/shell';
 
 function toShellRealm(realm: typeof realms.$inferSelect): GameShellRealmDto {
@@ -80,7 +80,7 @@ export async function GET(
     : null;
 
   const payload: GameShellDto = {
-    game: toPublicGame(game, role),
+    game: toGameDto(game, role === 'gm'),
     session: {
       role,
       gameId: role ? session.gameId : null,

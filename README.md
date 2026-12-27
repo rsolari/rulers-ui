@@ -70,6 +70,8 @@ On first database access, the app creates the SQLite file if needed and applies 
 
 After editing `src/db/schema.ts`, run `npx drizzle-kit generate` and check in the generated migration and its metadata with the schema change.
 
+Database backups are an operator task, not a GM permission: one SQLite file can contain multiple campaigns. To back up a running local instance, use SQLite's online backup command with the active database path (for example, `sqlite3 data/rulers.db ".backup data/rulers-backup.db"`). Keep backups private.
+
 ## Current Product Shape
 
 - Landing page to create a game or join by code

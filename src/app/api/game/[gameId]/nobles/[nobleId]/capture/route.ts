@@ -1,8 +1,12 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { requireGM } from '@/lib/auth';
 import { captureNoble } from '@/lib/game-logic/governance';
+
+import { datedNotesSchema, idSchema } from '../../../governance/schemas';
+
+const captureSchema = datedNotesSchema.extend({ captorRealmId: idSchema });
 
 export async function POST(
   request: Request,
@@ -10,8 +14,8 @@ export async function POST(
 ) {
   try {
     const { gameId, nobleId } = await params;
-    const body = await request.json();
     await requireGM(gameId);
+    const body = await parseJsonBody(request, captureSchema);
 
     const result = db.transaction((tx) => captureNoble(tx, {
       gameId,
@@ -29,8 +33,6 @@ export async function POST(
       governanceState: result.governanceState,
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

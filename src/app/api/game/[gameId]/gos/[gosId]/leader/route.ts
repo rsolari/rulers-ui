@@ -1,10 +1,12 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '@/db';
-import { guildsOrdersSocieties } from '@/db/schema';
-import { requireGame, requireOwnedRealmAccess } from '@/lib/auth';
+import { guildsOrdersSocieties, realms } from '@/db/schema';
+import { requireGameParticipant, requireOwnedRealmAccess } from '@/lib/auth';
 import { assignGosLeader } from '@/lib/game-logic/governance';
+
+import { officeAssignmentSchema } from '../../../governance/schemas';
 
 export async function POST(
   request: Request,
@@ -12,8 +14,12 @@ export async function POST(
 ) {
   try {
     const { gameId, gosId } = await params;
-    const body = await request.json();
-    const gos = await db.select().from(guildsOrdersSocieties).where(eq(guildsOrdersSocieties.id, gosId)).get();
+    const { game } = await requireGameParticipant(gameId);
+    const body = await parseJsonBody(request, officeAssignmentSchema);
+    const gos = await db.select({ ownerRealmId: guildsOrdersSocieties.ownerRealmId }).from(guildsOrdersSocieties)
+      .innerJoin(realms, eq(realms.id, guildsOrdersSocieties.ownerRealmId))
+      .where(and(eq(guildsOrdersSocieties.id, gosId), eq(realms.gameId, gameId)))
+      .get();
 
     if (!gos) {
       return NextResponse.json({ error: 'Guild, order, or society not found' }, { status: 404 });
@@ -21,7 +27,6 @@ export async function POST(
 
     await requireOwnedRealmAccess(gameId, gos.ownerRealmId);
 
-    const game = await requireGame(gameId);
     const leaderId = db.transaction((tx) => assignGosLeader(tx, {
       gameId,
       gosId,
@@ -33,8 +38,6 @@ export async function POST(
 
     return NextResponse.json({ gosId, leaderId });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

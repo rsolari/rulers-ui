@@ -21,7 +21,6 @@ function seedRealm(db: ReturnType<typeof createTestDatabase>['db']) {
     id: 'game-1',
     name: 'Turn Action Test',
     gmCode: 'gm-code',
-    playerCode: 'player-code',
     currentYear: 2,
     currentSeason: 'Spring',
     turnPhase: 'Submission',
@@ -88,6 +87,28 @@ describe('turn action service', () => {
 
     const totalReports = db.select().from(schema.turnReports).all();
     expect(totalReports).toHaveLength(1);
+
+    sqlite.close();
+  });
+
+  it('preserves omitted political draft fields and rejects financial fields on the same draft', () => {
+    const { sqlite, db } = createTestDatabase();
+    seedRealm(db);
+    const service = createTurnActionService(db);
+    const actor = { role: 'player', label: 'Player' } as const;
+    const action = service.createAction('game-1', 'realm-1', {
+      kind: 'political', actionWords: ['Negotiate'], targetRealmId: 'realm-2', description: 'Offer an accord.',
+    });
+
+    expect(() => service.updateAction('game-1', action.id, 'realm-1', actor, {
+      description: 'This must not be saved.', financialType: 'spending',
+    })).toThrow('Draft fields must match the action kind.');
+    expect(service.listCurrentActions('game-1', 'realm-1').actions[0].description).toBe('Offer an accord.');
+
+    const updated = service.updateAction('game-1', action.id, 'realm-1', actor, { description: 'Offer a trade pact.' });
+    expect(updated).toMatchObject({
+      description: 'Offer a trade pact.', actionWords: ['Negotiate'], targetRealmId: 'realm-2',
+    });
 
     sqlite.close();
   });
@@ -541,6 +562,28 @@ describe('turn action service', () => {
     expect(realmOneTurn.realm?.events).toHaveLength(1);
     expect(realmTwoTurn.realm?.events).toHaveLength(1);
     expect(realmTwoTurn.realm?.events[0].audienceRealmIds).toEqual(['realm-1', 'realm-2']);
+
+    sqlite.close();
+  });
+
+  it('keeps an action submitted when its resolution specifies an audience from another game', () => {
+    const { sqlite, db } = createTestDatabase();
+    seedRealm(db);
+    db.insert(schema.games).values({ id: 'game-2', name: 'Other game', gmCode: 'gm-other' }).run();
+    db.insert(schema.realms).values({
+      id: 'realm-other', gameId: 'game-2', name: 'Other realm', governmentType: 'Monarch',
+    }).run();
+    const service = createTurnActionService(db);
+    const action = service.createAction('game-1', 'realm-1', {
+      kind: 'political', actionWords: ['Negotiate'], description: 'Negotiate a trade pact.',
+    });
+    service.submitTurn('game-1', 'realm-1', { role: 'player', label: 'Player' });
+
+    expect(() => service.updateAction('game-1', action.id, undefined, { role: 'gm', label: 'GM' }, {
+      status: 'resolved', outcome: 'success', audienceRealmIds: ['realm-1', 'realm-other'],
+    })).toThrow('Audience realms must belong to this game.');
+    expect(service.listCurrentActions('game-1', 'realm-1').actions).toMatchObject([{ status: 'submitted' }]);
+    expect(db.select().from(schema.turnEvents).all()).toEqual([]);
 
     sqlite.close();
   });

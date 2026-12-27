@@ -17,9 +17,10 @@ import {
   type GOSOption,
   type SelectOption,
 } from '@/components/turn-actions/options';
-import { SEASONS } from '@/lib/game-logic/constants';
-import type { EconomyProjectionDto } from '@/lib/economy-dto';
-import type { CurrentTurnResponseDto, GOSType, TaxType, TurnActionCreateDto, TurnActionRecord, TurnActionUpdateDto, TurnHistoryEntry } from '@/types/game';
+import { compareTurns } from '@/domain/constants';
+import type { EconomyProjectionDto } from '@/types/economy';
+import type { GOSType, TaxType } from '@/domain/types';
+import type { CurrentTurnResponseDto, TurnActionCreateDto, TurnActionRecord, TurnActionUpdateDto, TurnHistoryEntry } from '@/types/turn';
 
 interface PlayerTurnReportPanelProps {
   gameId: string;
@@ -224,11 +225,7 @@ export function PlayerTurnReportPanel({ gameId, realmId, compact = false }: Play
       action.kind === 'financial'
       && (action.status === 'submitted' || action.status === 'pending' || action.status === 'resolved'),
     )
-    .sort((left, right) => {
-      if (left.year !== right.year) return right.year - left.year;
-      if (left.season !== right.season) return SEASONS.indexOf(right.season) - SEASONS.indexOf(left.season);
-      return left.sortOrder - right.sortOrder;
-    });
+    .sort((left, right) => compareTurns(right, left) || left.sortOrder - right.sortOrder);
 
   const lastTurn = history.length > 0 ? history[0] : null;
   const olderHistory = history.length > 1 ? history.slice(1) : [];
@@ -274,6 +271,7 @@ export function PlayerTurnReportPanel({ gameId, realmId, compact = false }: Play
         </CardHeader>
         <CardContent className="space-y-4">
           {error ? <p className="text-sm text-red-600">{error}</p> : null}
+          <p className="text-sm text-ink-300">Submit to lock your orders. Financial orders execute when the GM advances the season.</p>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => void createNewAction('political')} disabled={!isEditable}>
               Add Political Action
@@ -392,7 +390,7 @@ export function PlayerTurnReportPanel({ gameId, realmId, compact = false }: Play
       {compact ? (
         <Card>
           <CardHeader>
-            <CardTitle>Financial Actions Taken</CardTitle>
+            <CardTitle>Financial Orders</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             {financialActionsTaken.length === 0 ? (
@@ -405,13 +403,13 @@ export function PlayerTurnReportPanel({ gameId, realmId, compact = false }: Play
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="gold">Y{action.year} {action.season}</Badge>
                         <Badge>{action.financialType ?? 'financial'}</Badge>
-                        <Badge>{action.status}</Badge>
+                        <Badge>{action.status === 'resolved' ? action.outcome : action.status}</Badge>
                       </div>
                       <p className="text-sm font-medium text-ink-600">
                         {formatFinancialActionSummary(action, settlementOptions)}
                       </p>
-                      {action.description ? (
-                        <p className="text-sm text-ink-400">{action.description}</p>
+                      {action.resolutionSummary || action.description ? (
+                        <p className="text-sm text-ink-400">{action.resolutionSummary || action.description}</p>
                       ) : null}
                     </div>
                     {action.cost > 0 ? (

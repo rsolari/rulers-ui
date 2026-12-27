@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { useRole } from '@/hooks/use-role';
-import type { SettlementKind } from '@/types/game';
+import type { SettlementKind } from '@/domain/types';
 
 type PlaceableStrongholdKind = Exclude<SettlementKind, 'settlement'>;
 

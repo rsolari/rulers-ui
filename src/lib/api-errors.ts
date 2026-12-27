@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 import { ZodError } from 'zod';
 import { isAuthError } from '@/lib/auth';
-import { isTurnActionError } from '@/lib/turn-action-service';
-import { isGovernanceError } from '@/lib/game-logic/nobles';
-import { isRuleValidationError } from '@/lib/rules-action-service';
-import { isEconomyResolutionError } from '@/lib/economy-service';
-import { isQuickCombatError } from '@/lib/game-logic/quick-combat-service';
+import { isTurnActionError } from '@/server/services/turn-errors';
+import { isGovernanceError } from '@/server/services/nobles';
+import { isRuleValidationError } from '@/server/services/rules-context';
+import { isEconomyResolutionError } from '@/server/services/economy-service';
+import { isQuickCombatError } from '@/server/services/quick-combat-service';
 
 export class ValidationError extends Error {
   status: number;

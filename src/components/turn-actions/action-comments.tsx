@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import type { ActionCommentRecord } from '@/types/game';
+import type { ActionCommentRecord } from '@/types/turn';
 
 interface ActionCommentsProps {
   comments: ActionCommentRecord[];

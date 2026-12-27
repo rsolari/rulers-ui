@@ -5,7 +5,7 @@ import { useParams, useSearchParams } from 'next/navigation';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
 import { useRole } from '@/hooks/use-role';
-import type { EconomyProjectionDto } from '@/lib/economy-dto';
+import type { EconomyProjectionDto } from '@/types/economy';
 
 export default function TreasuryPage() {
   const params = useParams();

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireGM } from '@/lib/auth';
 import { createRouteHandler, parseJsonBody } from '@/lib/route-handler';
 import { gmTurnActionPatchSchema } from '@/lib/turn-action-input';
-import { updateAction } from '@/lib/turn-action-service';
+import { updateAction } from '@/server/services/turn-action-service';
 
 export const POST = createRouteHandler<{ gameId: string; actionId: string }>(async (request, { params: { gameId, actionId } }) => {
   await requireGM(gameId);

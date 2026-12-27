@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireGM } from '@/lib/auth';
-import { getEconomyOverview } from '@/lib/economy-service';
+import { getEconomyOverview } from '@/server/services/economy-service';
 import { createRouteHandler } from '@/lib/route-handler';
 
 export const GET = createRouteHandler<{ gameId: string }>(async (_request, { params: { gameId } }) => {

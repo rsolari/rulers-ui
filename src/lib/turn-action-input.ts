@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { BUILDING_DEFS, SHIP_DEFS, TROOP_DEFS } from '@/lib/game-logic/constants';
-import { ACTION_WORDS, type BuildingType, type ShipType, type TroopType } from '@/types/game';
+import { BUILDING_DEFS, SHIP_DEFS, TROOP_DEFS } from '@/domain/constants';
+import { ACTION_WORDS, type BuildingType, type ShipType, type TroopType } from '@/domain/types';
 
 export const turnSelectorSchema = z.string().trim().min(1);
 export const turnSeasonSchema = z.enum(['Spring', 'Summer', 'Autumn', 'Winter']);

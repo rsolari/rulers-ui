@@ -1,12 +1,10 @@
-import { ValidationError } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { db } from '@/db';
 import {
   buildings,
-  games,
   industries,
   playerSlots,
   realms,
@@ -14,14 +12,14 @@ import {
   settlements,
   territories,
 } from '@/db/schema';
-import { recomputeGameInitState } from '@/lib/game-init-state';
-import { requireInitState, requirePlayerSlot } from '@/lib/auth';
-import { isSettlementHexAvailable } from '@/lib/game-logic/maps';
+import { recomputeGameInitState } from '@/server/services/game-init-state';
+import { AuthError, requireInitStateIn, requirePlayerSlot } from '@/lib/auth';
+import { isSettlementHexAvailable } from '@/server/services/maps';
 import {
   calculateRealmStartingTreasury,
   initializeRealmCapital,
-} from '@/lib/game-logic/realm-bootstrap';
-import type { Season } from '@/types/game';
+} from '@/server/services/realm-bootstrap';
+import type { Season } from '@/domain/types';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { entityIdSchema, governmentTypeSchema, traditionsSchema } from '@/lib/world-input-schemas';
 
@@ -45,86 +43,66 @@ export async function POST(
 ) {
   try {
     const { gameId } = await params;
-    await requireInitState(gameId, 'parallel_final_setup', 'ready_to_start');
-    const slot = await requirePlayerSlot(gameId);
-
-    if (slot.realmId) {
-      return NextResponse.json({ error: 'This slot already has a realm' }, { status: 409 });
-    }
-
+    const { id: slotId } = await requirePlayerSlot(gameId);
     const body = await parseJsonBody(request, createPlayerRealmSchema);
 
-    const territory = await db.select().from(territories)
-      .where(and(
-        eq(territories.id, slot.territoryId),
-        eq(territories.gameId, gameId),
-      ))
-      .get();
+    return db.transaction((tx) => {
+      const game = requireInitStateIn(tx, gameId, 'parallel_final_setup', 'ready_to_start');
+      const slot = tx.select({ territoryId: playerSlots.territoryId, realmId: playerSlots.realmId })
+        .from(playerSlots)
+        .where(and(eq(playerSlots.id, slotId), eq(playerSlots.gameId, gameId)))
+        .get();
+      if (!slot) throw new AuthError('Player access required', 403);
+      if (slot.realmId) {
+        return NextResponse.json({ error: 'This slot already has a realm' }, { status: 409 });
+      }
 
-    if (!territory) {
-      return NextResponse.json({ error: 'Assigned territory not found' }, { status: 404 });
-    }
+      const territory = tx.select().from(territories)
+        .where(and(eq(territories.id, slot.territoryId), eq(territories.gameId, gameId)))
+        .get();
+      if (!territory) {
+        return NextResponse.json({ error: 'Assigned territory not found' }, { status: 404 });
+      }
+      if (territory.realmId) {
+        return NextResponse.json({ error: 'Assigned territory already belongs to a realm' }, { status: 409 });
+      }
 
-    if (territory.realmId) {
-      return NextResponse.json({ error: 'Assigned territory already belongs to a realm' }, { status: 409 });
-    }
+      const realmId = uuid();
+      const townId = uuid();
+      const settlementHexId = body.hexId;
+      if (!isSettlementHexAvailable(tx, territory.id, settlementHexId)) {
+        return NextResponse.json({ error: 'Capital must be placed on an unoccupied land hex in your territory' }, { status: 400 });
+      }
 
-    const realmId = uuid();
-    const townId = uuid();
-    const claimedAt = new Date();
-    const settlementHexId = body.hexId;
-    const isValidSettlementHex = await isSettlementHexAvailable(db, territory.id, settlementHexId);
+      const territorySettlements = tx.select().from(settlements)
+        .where(eq(settlements.territoryId, territory.id)).all();
+      const territoryBuildings = tx.select().from(buildings)
+        .where(eq(buildings.territoryId, territory.id)).all();
+      const territoryResourceSites = tx.select().from(resourceSites)
+        .where(eq(resourceSites.territoryId, territory.id)).all();
+      const territoryIndustries = territoryResourceSites.length > 0
+        ? tx.select().from(industries)
+          .where(inArray(industries.resourceSiteId, territoryResourceSites.map((resourceSite) => resourceSite.id)))
+          .all()
+        : [];
 
-    if (!isValidSettlementHex) {
-      return NextResponse.json({ error: 'Capital must be placed on an unoccupied land hex in your territory' }, { status: 400 });
-    }
-
-    const game = await db.select().from(games)
-      .where(eq(games.id, gameId))
-      .get();
-
-    if (!game) {
-      return NextResponse.json({ error: 'Game not found' }, { status: 404 });
-    }
-
-    const territorySettlements = await db.select().from(settlements)
-      .where(eq(settlements.territoryId, territory.id))
-      .all();
-
-    const territoryBuildings = await db.select().from(buildings)
-      .where(eq(buildings.territoryId, territory.id))
-      .all();
-
-    const territoryResourceSites = await db.select().from(resourceSites)
-      .where(eq(resourceSites.territoryId, territory.id))
-      .all();
-
-    const territoryIndustries = territoryResourceSites.length > 0
-      ? await db.select().from(industries)
-        .where(inArray(industries.resourceSiteId, territoryResourceSites.map((resourceSite) => resourceSite.id)))
-        .all()
-      : [];
-
-    const startingTreasury = calculateRealmStartingTreasury({
-      realmId,
-      realmName: body.name,
-      territory,
-      settlements: territorySettlements,
-      buildings: territoryBuildings,
-      resourceSites: territoryResourceSites,
-      industries: territoryIndustries,
-      capitalSettlementId: townId,
-      capitalName: body.townName,
-      currentYear: game.currentYear,
-      currentSeason: game.currentSeason as Season,
-      traditions: body.traditions,
-      taxType: 'Tribute',
-    });
-
-    const existingRealms = await db.select().from(realms).where(eq(realms.gameId, gameId)).all();
-    const color = REALM_COLORS[existingRealms.length % REALM_COLORS.length];
-
-    await db.transaction((tx) => {
+      const startingTreasury = calculateRealmStartingTreasury({
+        realmId,
+        realmName: body.name,
+        territory,
+        settlements: territorySettlements,
+        buildings: territoryBuildings,
+        resourceSites: territoryResourceSites,
+        industries: territoryIndustries,
+        capitalSettlementId: townId,
+        capitalName: body.townName,
+        currentYear: game.currentYear,
+        currentSeason: game.currentSeason as Season,
+        traditions: body.traditions,
+        taxType: 'Tribute',
+      });
+      const existingRealms = tx.select({ id: realms.id }).from(realms).where(eq(realms.gameId, gameId)).all();
+      const color = REALM_COLORS[existingRealms.length % REALM_COLORS.length];
       tx.insert(realms).values({
         id: realmId,
         gameId,
@@ -155,31 +133,20 @@ export async function POST(
         .where(eq(settlements.territoryId, territory.id))
         .run();
 
-      const territoryUpdate = tx.update(territories)
-        .set({ realmId })
-        .where(and(eq(territories.id, territory.id), eq(territories.gameId, gameId), isNull(territories.realmId)))
+      tx.update(territories).set({ realmId }).where(eq(territories.id, territory.id)).run();
+      tx.update(playerSlots)
+        .set({ realmId, claimedAt: new Date(), setupState: 'realm_created' })
+        .where(eq(playerSlots.id, slotId))
         .run();
-      if (territoryUpdate.changes === 0) {
-        throw new ValidationError('Assigned territory already belongs to a realm', undefined, 409);
-      }
+      recomputeGameInitState(gameId, tx);
 
-      const slotUpdate = tx.update(playerSlots)
-        .set({ realmId, claimedAt, setupState: 'realm_created' })
-        .where(and(eq(playerSlots.id, slot.id), eq(playerSlots.gameId, gameId), isNull(playerSlots.realmId)))
-        .run();
-      if (slotUpdate.changes === 0) {
-        throw new ValidationError('This slot already has a realm', undefined, 409);
-      }
-    }, { behavior: 'immediate' });
-
-    await recomputeGameInitState(gameId);
-
-    return NextResponse.json({
-      id: realmId,
-      name: body.name,
-      governmentType: body.governmentType,
-      traditions: body.traditions,
-      townId,
+      return NextResponse.json({
+        id: realmId,
+        name: body.name,
+        governmentType: body.governmentType,
+        traditions: body.traditions,
+        townId,
+      });
     });
   } catch (error) {
     return handleApiError(error);

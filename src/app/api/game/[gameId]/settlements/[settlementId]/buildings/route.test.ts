@@ -38,9 +38,14 @@ const dbMocks = vi.hoisted(() => {
   const select = vi.fn(() => ({ from }));
   const deleteWhere = vi.fn(() => ({ run }));
   const deleteFn = vi.fn(() => ({ where: deleteWhere }));
+  const getGame = vi.fn();
+  const tx = { select: () => ({ from: () => ({ where: () => ({ get: getGame }) }) }) };
+  const transaction = (run: (executor: typeof tx) => unknown) => run(tx);
 
   return {
-    db: { select, delete: deleteFn },
+    db: { select, delete: deleteFn, transaction },
+    getGame,
+    tx,
     get,
     run,
     where,
@@ -53,7 +58,8 @@ const dbMocks = vi.hoisted(() => {
 });
 
 vi.mock('@/lib/auth', () => authMocks);
-vi.mock('@/lib/rules-action-service', () => actionMocks);
+vi.mock('@/server/services/rules-buildings', () => actionMocks);
+vi.mock('@/server/services/rules-context', () => actionMocks);
 vi.mock('@/db', () => ({
   db: dbMocks.db,
 }));
@@ -82,14 +88,19 @@ describe('POST /api/game/[gameId]/settlements/[settlementId]/buildings', () => {
     dbMocks.select.mockImplementation(() => ({ from: dbMocks.from }));
     dbMocks.deleteWhere.mockImplementation(() => ({ run: dbMocks.run }));
     dbMocks.deleteFn.mockImplementation(() => ({ where: dbMocks.deleteWhere }));
+    dbMocks.getGame.mockReturnValue({ initState: 'parallel_final_setup' });
   });
 
-  it('charges treasury for player-owned construction', async () => {
+  it.each([
+    { role: 'player', initState: 'parallel_final_setup' },
+    { role: 'gm', initState: 'active' },
+  ])('charges treasury for construction by $role during $initState', async ({ role, initState }) => {
+    dbMocks.getGame.mockReturnValue({ initState });
     authMocks.requireOwnedRealmAccess.mockResolvedValue({
       realmId: 'realm-1',
-      session: { gameId: 'game-1', role: 'player', realmId: 'realm-1' },
+      session: { gameId: 'game-1', role, realmId: 'realm-1' },
     });
-    actionMocks.createBuilding.mockResolvedValue({
+    actionMocks.createBuilding.mockReturnValue({
       row: {
         id: 'building-1',
         type: 'Theatre',
@@ -119,9 +130,30 @@ describe('POST /api/game/[gameId]/settlements/[settlementId]/buildings', () => {
       type: 'Theatre',
       settlementId: 'settlement-1',
     }, {
+      database: dbMocks.tx,
       chargeTreasury: true,
     });
     expect(response.status).toBe(201);
+  });
+
+  it.each([
+    { initState: 'active', error: 'Use Turn Actions in the Turn Report during active play' },
+    { initState: 'completed', error: 'Direct player orders are only available during realm setup' },
+  ])('rejects direct player construction during $initState', async ({ initState, error }) => {
+    authMocks.requireOwnedRealmAccess.mockResolvedValue({
+      realmId: 'realm-1',
+      session: { role: 'player' },
+    });
+    dbMocks.getGame.mockReturnValue({ initState });
+
+    const response = await POST(new Request('http://localhost/api/game/game-1/settlements/settlement-1/buildings', {
+      method: 'POST',
+      body: JSON.stringify({ type: 'Theatre' }),
+    }), { params: Promise.resolve({ gameId: 'game-1', settlementId: 'settlement-1' }) });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error });
+    expect(actionMocks.createBuilding).not.toHaveBeenCalled();
   });
 
   it('returns insufficient treasury failures from the shared rules service', async () => {
@@ -129,11 +161,12 @@ describe('POST /api/game/[gameId]/settlements/[settlementId]/buildings', () => {
       realmId: 'realm-1',
       session: { gameId: 'game-1', role: 'player', realmId: 'realm-1' },
     });
-    actionMocks.createBuilding.mockRejectedValue({
-      message: 'Realm treasury cannot afford this construction',
-      status: 409,
-      code: 'insufficient_treasury',
-      details: { realmId: 'realm-1', treasury: 100, buildingCost: 500 },
+    actionMocks.createBuilding.mockImplementation(() => {
+      throw Object.assign(new Error('Realm treasury cannot afford this construction'), {
+        status: 409,
+        code: 'insufficient_treasury',
+        details: { realmId: 'realm-1', treasury: 100, buildingCost: 500 },
+      });
     });
 
     const response = await POST(new Request('http://localhost/api/game/game-1/settlements/settlement-1/buildings', {

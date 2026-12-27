@@ -6,15 +6,16 @@ import { armies, nobles, settlements, siegeUnits, territories, troops } from '@/
 import { and, eq, exists, inArray } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { requireOwnedRealmAccess } from '@/lib/auth';
-import { getDefaultArmyHexId } from '@/lib/game-logic/maps';
+import { getDefaultArmyHexId } from '@/server/services/maps';
 import { sanitizeNobleForRole } from '@/lib/dto';
 import { findGameHex } from '../governance/game-hex';
 import { idSchema, optionalIdSchema } from '../governance/schemas';
-import { TROOP_DEFS } from '@/lib/game-logic/constants';
-import { recomputeGameInitState } from '@/lib/game-init-state';
-import { assertNobleCanHoldExclusiveOffice } from '@/lib/game-logic/nobles';
-import { isRuleValidationError, prepareRealmTroopRecruitment } from '@/lib/rules-action-service';
-import type { TroopType } from '@/types/game';
+import { TROOP_DEFS } from '@/domain/constants';
+import { recomputeGameInitState } from '@/server/services/game-init-state';
+import { assertNobleCanHoldExclusiveOffice } from '@/server/services/nobles';
+import { isRuleValidationError } from '@/server/services/rules-context';
+import { prepareRealmTroopRecruitment } from '@/server/services/rules-military';
+import type { TroopType } from '@/domain/types';
 
 const TROOP_TYPES = Object.keys(TROOP_DEFS) as TroopType[];
 
@@ -316,9 +317,8 @@ export async function POST(
         })
         .where(and(inArray(troops.id, troopIds), eq(troops.realmId, realmId)))
         .run();
+      recomputeGameInitState(gameId, tx);
     });
-
-    await recomputeGameInitState(gameId);
 
     return NextResponse.json({
       id,

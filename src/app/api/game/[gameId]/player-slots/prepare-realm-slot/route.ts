@@ -4,11 +4,12 @@ import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { entityIdSchema, resourceRaritySchema, resourceTypeSchema, settlementSizeSchema } from '@/lib/world-input-schemas';
 import { and, eq } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
-import { db } from '@/db';
+import { writeTransaction } from '@/db';
 import { buildings, playerSlots, resourceSites, settlements, territories } from '@/db/schema';
-import { generateGameCode, requireGM, requireInitState } from '@/lib/auth';
-import { isSettlementHexAvailable } from '@/lib/game-logic/maps';
-import { getStartingSettlementFortifications } from '@/lib/game-logic/starting-fortifications';
+import { generateGameCode, requireGM, requireInitStateIn } from '@/lib/auth';
+import { recomputeGameInitState } from '@/server/services/game-init-state';
+import { isSettlementHexAvailable } from '@/server/services/maps';
+import { getStartingSettlementFortifications } from '@/domain/starting-fortifications';
 
 const prepareRealmSlotSchema = z.strictObject({
   territoryId: entityIdSchema,
@@ -31,66 +32,47 @@ export async function POST(
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    await requireInitState(gameId, 'player_invites_open', 'parallel_final_setup');
-
     const body = await parseJsonBody(request, prepareRealmSlotSchema);
 
-    const territory = await db.select().from(territories)
-      .where(and(
-        eq(territories.id, body.territoryId),
-        eq(territories.gameId, gameId),
-      ))
-      .get();
-
-    if (!territory) {
-      return NextResponse.json({ error: 'Territory not found' }, { status: 404 });
-    }
-
-    if (territory.realmId) {
-      return NextResponse.json({ error: 'Territory already belongs to a realm' }, { status: 409 });
-    }
-
-    // Check territory isn't already assigned to a player slot
-    const existingSlot = await db.select({ id: playerSlots.id }).from(playerSlots)
-      .where(and(
-        eq(playerSlots.gameId, gameId),
-        eq(playerSlots.territoryId, body.territoryId),
-      ))
-      .get();
-
-    if (existingSlot) {
-      return NextResponse.json({ error: 'This territory already has a player slot' }, { status: 409 });
-    }
-
-    // Validate settlement hex placements
-    const settlementInputs = body.settlements;
-    const usedHexIds = new Set<string>();
-
-    for (const settlement of settlementInputs) {
-      if (usedHexIds.has(settlement.hexId)) {
-        return NextResponse.json({ error: 'Settlements cannot share the same hex' }, { status: 400 });
+    return writeTransaction((tx) => {
+      requireInitStateIn(tx, gameId, 'player_invites_open', 'parallel_final_setup');
+      const territory = tx.select({ name: territories.name, realmId: territories.realmId }).from(territories)
+        .where(and(eq(territories.id, body.territoryId), eq(territories.gameId, gameId)))
+        .get();
+      if (!territory) {
+        return NextResponse.json({ error: 'Territory not found' }, { status: 404 });
+      }
+      if (territory.realmId) {
+        return NextResponse.json({ error: 'Territory already belongs to a realm' }, { status: 409 });
       }
 
-      const available = await isSettlementHexAvailable(db, body.territoryId, settlement.hexId);
-      if (!available) {
-        return NextResponse.json(
-          { error: `Hex ${settlement.hexId} is not available for settlement ${settlement.name}` },
-          { status: 400 },
-        );
+      const existingSlot = tx.select({ id: playerSlots.id }).from(playerSlots)
+        .where(and(eq(playerSlots.gameId, gameId), eq(playerSlots.territoryId, body.territoryId)))
+        .get();
+      if (existingSlot) {
+        return NextResponse.json({ error: 'This territory already has a player slot' }, { status: 409 });
       }
 
-      usedHexIds.add(settlement.hexId);
-    }
+      const settlementInputs = body.settlements;
+      const usedHexIds = new Set<string>();
+      for (const settlement of settlementInputs) {
+        if (usedHexIds.has(settlement.hexId)) {
+          return NextResponse.json({ error: 'Settlements cannot share the same hex' }, { status: 400 });
+        }
+        if (!isSettlementHexAvailable(tx, body.territoryId, settlement.hexId)) {
+          return NextResponse.json(
+            { error: `Hex ${settlement.hexId} is not available for settlement ${settlement.name}` },
+            { status: 400 },
+          );
+        }
+        usedHexIds.add(settlement.hexId);
+      }
 
-    // Generate unique claim code
-    let claimCode = generateGameCode();
-    while (await db.select().from(playerSlots).where(eq(playerSlots.claimCode, claimCode)).get()) {
-      claimCode = generateGameCode();
-    }
-
-    const slotId = uuid();
-
-    db.transaction((tx) => {
+      let claimCode = generateGameCode();
+      while (tx.select({ id: playerSlots.id }).from(playerSlots).where(eq(playerSlots.claimCode, claimCode)).get()) {
+        claimCode = generateGameCode();
+      }
+      const slotId = uuid();
       // Create player slot
       tx.insert(playerSlots).values({
         id: slotId,
@@ -142,15 +124,16 @@ export async function POST(
           }).run();
         }
       }
-    });
+      recomputeGameInitState(gameId, tx);
 
-    return NextResponse.json({
-      slotId,
-      claimCode,
-      territoryId: body.territoryId,
-      territoryName: territory.name,
-      settlementCount: settlementInputs.length,
-    }, { status: 201 });
+      return NextResponse.json({
+        slotId,
+        claimCode,
+        territoryId: body.territoryId,
+        territoryName: territory.name,
+        settlementCount: settlementInputs.length,
+      }, { status: 201 });
+    });
   } catch (error) {
     return handleApiError(error);
   }

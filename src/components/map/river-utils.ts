@@ -1,4 +1,4 @@
-import { AXIAL_DIRECTIONS } from '@/components/map/hex-utils';
+import { getHexCoordKey, HEX_DIRECTIONS } from '@/domain/hex-coordinates';
 
 export interface RiverHexInput {
   id: string;
@@ -14,17 +14,13 @@ export interface RiverPath {
   path: string;
 }
 
-function coordKey(q: number, r: number): string {
-  return `${q},${r}`;
-}
-
 function orderRiverHexes(hexes: RiverHexInput[]): RiverHexInput[][] {
-  const byCoord = new Map(hexes.map((h) => [coordKey(h.q, h.r), h]));
+  const byCoord = new Map(hexes.map((h) => [getHexCoordKey(h.q, h.r), h]));
 
   function getNeighbors(hex: RiverHexInput): RiverHexInput[] {
     const neighbors: RiverHexInput[] = [];
-    for (const dir of AXIAL_DIRECTIONS) {
-      const neighbor = byCoord.get(coordKey(hex.q + dir.q, hex.r + dir.r));
+    for (const dir of HEX_DIRECTIONS) {
+      const neighbor = byCoord.get(getHexCoordKey(hex.q + dir.q, hex.r + dir.r));
       if (neighbor) {
         neighbors.push(neighbor);
       }
@@ -40,7 +36,7 @@ function orderRiverHexes(hexes: RiverHexInput[]): RiverHexInput[][] {
   const startCandidates = endpoints.length > 0 ? endpoints : hexes;
 
   for (const start of startCandidates) {
-    const key = coordKey(start.q, start.r);
+    const key = getHexCoordKey(start.q, start.r);
     if (visited.has(key)) {
       continue;
     }
@@ -50,11 +46,11 @@ function orderRiverHexes(hexes: RiverHexInput[]): RiverHexInput[][] {
 
     let current = start;
     for (;;) {
-      const next = getNeighbors(current).find((n) => !visited.has(coordKey(n.q, n.r)));
+      const next = getNeighbors(current).find((n) => !visited.has(getHexCoordKey(n.q, n.r)));
       if (!next) {
         break;
       }
-      visited.add(coordKey(next.q, next.r));
+      visited.add(getHexCoordKey(next.q, next.r));
       chain.push(next);
       current = next;
     }
@@ -66,7 +62,7 @@ function orderRiverHexes(hexes: RiverHexInput[]): RiverHexInput[][] {
 
   // Pick up any remaining isolated hexes that form loops
   for (const hex of hexes) {
-    const key = coordKey(hex.q, hex.r);
+    const key = getHexCoordKey(hex.q, hex.r);
     if (visited.has(key)) {
       continue;
     }
@@ -76,11 +72,11 @@ function orderRiverHexes(hexes: RiverHexInput[]): RiverHexInput[][] {
 
     let current = hex;
     for (;;) {
-      const next = getNeighbors(current).find((n) => !visited.has(coordKey(n.q, n.r)));
+      const next = getNeighbors(current).find((n) => !visited.has(getHexCoordKey(n.q, n.r)));
       if (!next) {
         break;
       }
-      visited.add(coordKey(next.q, next.r));
+      visited.add(getHexCoordKey(next.q, next.r));
       chain.push(next);
       current = next;
     }

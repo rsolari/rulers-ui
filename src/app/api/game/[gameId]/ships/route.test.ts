@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const dbMocks = vi.hoisted(() => ({
-  db: {
-    select: vi.fn(),
-    update: vi.fn(),
-  },
-}));
+const dbMocks = vi.hoisted(() => {
+  const getGame = vi.fn();
+  const tx = { select: () => ({ from: () => ({ where: () => ({ get: getGame }) }) }) };
+  return {
+    db: { select: vi.fn(), update: vi.fn(), transaction: (run: (executor: typeof tx) => unknown) => run(tx) },
+    getGame,
+    tx,
+  };
+});
 
 vi.mock('@/db', () => ({
   db: dbMocks.db,
@@ -42,10 +45,11 @@ const ruleActionMocks = vi.hoisted(() => ({
   isRuleValidationError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'code' in error && 'status' in error),
 }));
 
-vi.mock('@/lib/rules-action-service', () => ruleActionMocks);
+vi.mock('@/server/services/rules-naval', () => ruleActionMocks);
+vi.mock('@/server/services/rules-context', () => ruleActionMocks);
 
 const recomputeGameInitStateMock = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/game-init-state', () => ({
+vi.mock('@/server/services/game-init-state', () => ({
   recomputeGameInitState: recomputeGameInitStateMock,
 }));
 
@@ -66,14 +70,19 @@ describe('/api/game/[gameId]/ships', () => {
     authMocks.requireGM.mockReset();
     ruleActionMocks.createShipConstruction.mockReset();
     recomputeGameInitStateMock.mockReset();
+    dbMocks.getGame.mockReturnValue({ initState: 'ready_to_start' });
   });
 
-  it('creates ship construction for the player realm', async () => {
+  it.each([
+    { role: 'player', initState: 'ready_to_start' },
+    { role: 'gm', initState: 'active' },
+  ])('starts ship construction for $role during $initState', async ({ role, initState }) => {
+    dbMocks.getGame.mockReturnValue({ initState });
     authMocks.requireOwnedRealmAccess.mockResolvedValue({
       realmId: 'realm-player',
-      session: { gameId: 'game-1', role: 'player', realmId: 'realm-player' },
+      session: { gameId: 'game-1', role, realmId: 'realm-player' },
     });
-    ruleActionMocks.createShipConstruction.mockResolvedValue({
+    ruleActionMocks.createShipConstruction.mockReturnValue({
       row: {
         id: 'ship-1',
         realmId: 'realm-player',
@@ -119,8 +128,26 @@ describe('/api/game/[gameId]/ships', () => {
       realmId: 'realm-player',
       type: 'Galley',
       settlementId: 'settlement-1',
+    }, { database: dbMocks.tx });
+    expect(recomputeGameInitStateMock).toHaveBeenCalledWith('game-1', dbMocks.tx);
+  });
+
+  it('rejects direct ship construction by active players', async () => {
+    authMocks.requireOwnedRealmAccess.mockResolvedValue({
+      realmId: 'realm-player',
+      session: { role: 'player' },
     });
-    expect(recomputeGameInitStateMock).toHaveBeenCalledWith('game-1');
+    dbMocks.getGame.mockReturnValue({ initState: 'active' });
+
+    const response = await POST(new Request('http://localhost/api/game/game-1/ships', {
+      method: 'POST',
+      body: JSON.stringify({ type: 'Galley', settlementId: 'settlement-1' }),
+    }), { params: Promise.resolve({ gameId: 'game-1' }) });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: 'Use Turn Actions in the Turn Report during active play' });
+    expect(ruleActionMocks.createShipConstruction).not.toHaveBeenCalled();
+    expect(recomputeGameInitStateMock).not.toHaveBeenCalled();
   });
 
   it('surfaces rule validation failures as API errors', async () => {
@@ -128,11 +155,12 @@ describe('/api/game/[gameId]/ships', () => {
       realmId: 'realm-player',
       session: { gameId: 'game-1', role: 'player', realmId: 'realm-player' },
     });
-    ruleActionMocks.createShipConstruction.mockRejectedValue({
-      status: 409,
-      code: 'ship_prerequisite_unmet',
-      message: 'Missing prerequisite for Galleon: Dockyard',
-      details: { shipType: 'Galleon', missingPrerequisite: 'Dockyard' },
+    ruleActionMocks.createShipConstruction.mockImplementation(() => {
+      throw Object.assign(new Error('Missing prerequisite for Galleon: Dockyard'), {
+        status: 409,
+        code: 'ship_prerequisite_unmet',
+        details: { shipType: 'Galleon', missingPrerequisite: 'Dockyard' },
+      });
     });
 
     const response = await POST(new Request('http://localhost/api/game/game-1/ships', {

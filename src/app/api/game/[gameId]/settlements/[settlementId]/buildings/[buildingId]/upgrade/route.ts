@@ -4,18 +4,17 @@ import { z } from 'zod';
 import { db } from '@/db';
 import { buildings, settlements, territories } from '@/db/schema';
 import { requireOwnedRealmAccess } from '@/lib/auth';
+import { runDirectRealmAction } from '@/lib/direct-realm-action';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import {
   BUILDING_DEFS,
   BUILDING_SIZE_DATA,
+  formatBuildingPrerequisite,
   getEligibleBuildingUpgradeTargets,
-} from '@/lib/game-logic/constants';
-import {
-  isRuleValidationError,
-  prepareRealmBuildingUpgrade,
-  upgradeBuilding,
-} from '@/lib/rules-action-service';
-import type { BuildingSize, BuildingType } from '@/types/game';
+} from '@/domain/constants';
+import { isRuleValidationError } from '@/server/services/rules-context';
+import { prepareRealmBuildingUpgrade, upgradeBuilding } from '@/server/services/rules-buildings';
+import type { BuildingSize, BuildingType } from '@/domain/types';
 
 const upgradeBuildingSchema = z.strictObject({
   targetType: z.string().min(1),
@@ -63,7 +62,7 @@ function getBuildingUpgradeOptions(
         cost: prepared.cost.total,
         usesTradeAccess: prepared.cost.usesTradeAccess,
         constructionTurns: prepared.constructionTurns,
-        prerequisites: def.prerequisites,
+        prerequisites: def.prerequisites.map(formatBuildingPrerequisite),
         description: def.description,
       };
     } catch (error) {
@@ -76,7 +75,7 @@ function getBuildingUpgradeOptions(
           cost: Math.max(0, sizeData.buildCost - currentSizeData.buildCost),
           usesTradeAccess: false,
           constructionTurns: Math.max(1, sizeData.buildTime - currentSizeData.buildTime),
-          prerequisites: def.prerequisites,
+          prerequisites: def.prerequisites.map(formatBuildingPrerequisite),
           description: def.description,
           reason: error.code,
           reasonMessage: error.message,
@@ -173,15 +172,11 @@ export async function POST(
     if (!settlement.realmId) {
       return NextResponse.json({ error: 'Settlement is not attached to a realm' }, { status: 409 });
     }
-    await requireOwnedRealmAccess(gameId, settlement.realmId);
-
     const { targetType } = await parseJsonBody(request, upgradeBuildingSchema);
-    const upgraded = await upgradeBuilding(gameId, {
-      buildingId,
-      targetType,
-    }, {
-      chargeTreasury: true,
-    });
+    const { session } = await requireOwnedRealmAccess(gameId, settlement.realmId);
+    const upgraded = runDirectRealmAction(gameId, session, 'upgrade', (tx) => (
+      upgradeBuilding(gameId, { buildingId, targetType }, { database: tx, chargeTreasury: true })
+    ));
 
     return NextResponse.json({
       id: upgraded.row.id,

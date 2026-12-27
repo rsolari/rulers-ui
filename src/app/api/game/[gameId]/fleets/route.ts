@@ -6,15 +6,16 @@ import { v4 as uuid } from 'uuid';
 import { db } from '@/db';
 import { fleets, nobles, settlements, ships, territories } from '@/db/schema';
 import { requireOwnedRealmAccess } from '@/lib/auth';
-import { getDefaultFleetHexId } from '@/lib/game-logic/maps';
+import { getDefaultFleetHexId } from '@/server/services/maps';
 import { sanitizeNobleForRole } from '@/lib/dto';
 import { findGameHex } from '../governance/game-hex';
 import { idSchema, optionalIdSchema } from '../governance/schemas';
-import { SHIP_DEFS } from '@/lib/game-logic/constants';
-import { recomputeGameInitState } from '@/lib/game-init-state';
-import { assertNobleCanHoldExclusiveOffice } from '@/lib/game-logic/nobles';
-import { isRuleValidationError, prepareRealmShipConstruction } from '@/lib/rules-action-service';
-import type { ShipType } from '@/types/game';
+import { SHIP_DEFS } from '@/domain/constants';
+import { recomputeGameInitState } from '@/server/services/game-init-state';
+import { assertNobleCanHoldExclusiveOffice } from '@/server/services/nobles';
+import { isRuleValidationError } from '@/server/services/rules-context';
+import { prepareRealmShipConstruction } from '@/server/services/rules-naval';
+import type { ShipType } from '@/domain/types';
 
 const SHIP_TYPES = Object.keys(SHIP_DEFS) as ShipType[];
 
@@ -233,21 +234,22 @@ export async function POST(
     }
 
     const id = uuid();
-    await db.insert(fleets).values({
-      id,
-      realmId,
-      name,
-      admiralId,
-      homeSettlementId,
-      locationTerritoryId: locationTerritory.id,
-      locationHexId,
-      destinationTerritoryId: null,
-      destinationHexId: null,
-      movementTurnsRemaining: 0,
-      waterZoneType: inferredZone,
+    db.transaction((tx) => {
+      tx.insert(fleets).values({
+        id,
+        realmId,
+        name,
+        admiralId,
+        homeSettlementId,
+        locationTerritoryId: locationTerritory.id,
+        locationHexId,
+        destinationTerritoryId: null,
+        destinationHexId: null,
+        movementTurnsRemaining: 0,
+        waterZoneType: inferredZone,
+      }).run();
+      recomputeGameInitState(gameId, tx);
     });
-
-    await recomputeGameInitState(gameId);
 
     return NextResponse.json({
       id,

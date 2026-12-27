@@ -6,18 +6,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  ACTION_WORDS,
-  type GOSType,
-  type Season,
-  type TaxType,
-  type TurnActionRecord,
-  type TurnActionUpdateDto,
-  type TurnActionOutcome,
-  type TurnActionResolutionRoll,
-  type TurnActionStatus,
-} from '@/types/game';
-import { BUILDING_DEFS, BUILDING_SIZE_DATA, LEVY_DURATION_SEASONS, SEASONS, SHIP_DEFS, TAX_RATES, TAX_TURMOIL, TROOP_DEFS } from '@/lib/game-logic/constants';
+import { ACTION_WORDS, type GOSType, type Season, type TaxType, type TurnActionOutcome, type TurnActionResolutionRoll } from '@/domain/types';
+import type { TurnActionRecord, TurnActionUpdateDto } from '@/types/turn';
+import { BUILDING_DEFS, BUILDING_SIZE_DATA, LEVY_DURATION_SEASONS, SHIP_DEFS, TAX_RATES, TAX_TURMOIL, TROOP_DEFS, addSeasons, formatBuildingPrerequisite, getBuildingAllotmentType } from '@/domain/constants';
 import { ActionComments } from '@/components/turn-actions/action-comments';
 import { ActionKindBadge, ActionOutcomeBadge, ActionStatusBadge } from '@/components/turn-actions/action-status-badge';
 import { lookupLabel, type SelectOption } from '@/components/turn-actions/options';
@@ -27,7 +18,7 @@ import { TogglePill } from '@/components/ui/toggle-pill';
 const BUILDING_OPTIONS = Object.entries(BUILDING_DEFS).map(([value, def]) => {
   const sizeData = BUILDING_SIZE_DATA[def.size];
   const prerequisiteLabel = def.prerequisites.length > 0
-    ? `, requires ${def.prerequisites.join(', ')}`
+    ? `, requires ${def.prerequisites.map(formatBuildingPrerequisite).join(', ')}`
     : '';
 
   return {
@@ -59,7 +50,6 @@ const FINANCIAL_TYPE_OPTIONS = [
   { value: 'build', label: 'Build' },
   { value: 'recruit', label: 'Recruit' },
   { value: 'constructShip', label: 'Construct Ship' },
-  { value: 'demolish', label: 'Demolish' },
   { value: 'taxChange', label: 'Tax Change' },
   { value: 'spending', label: 'Spending' },
 ];
@@ -81,7 +71,6 @@ const EXECUTION_STATUS_OPTIONS = [
   { value: 'pending', label: 'Pending' },
   { value: 'resolved', label: 'Resolved' },
 ];
-const GOS_PREREQUISITES = new Set<GOSType>(['Guild', 'Order', 'Society']);
 
 const DICE_POOL_SIZE = 5;
 const DICE_SUCCESS_THRESHOLD = 5;
@@ -136,7 +125,7 @@ function createDraftState(action: TurnActionRecord): TurnActionUpdateDto {
     taxType: action.taxType,
     technicalKnowledgeKey: action.technicalKnowledgeKey,
     cost: action.cost,
-    status: action.status,
+    status: action.status === 'draft' ? undefined : action.status,
     outcome: action.outcome,
     resolutionSummary: action.resolutionSummary,
     resolutionRolls: action.resolutionRolls,
@@ -178,27 +167,7 @@ function getDraftPatch(kind: TurnActionRecord['kind'], draft: TurnActionUpdateDt
 
 function getRequiredAllotmentType(buildingType: string | null | undefined): GOSType | null {
   if (!buildingType || !(buildingType in BUILDING_DEFS)) return null;
-  return BUILDING_DEFS[buildingType as keyof typeof BUILDING_DEFS].prerequisites.find(
-    (prerequisite): prerequisite is GOSType => GOS_PREREQUISITES.has(prerequisite as GOSType),
-  ) ?? null;
-}
-
-function addSeasons(season: Season, year: number, seasonsToAdd: number) {
-  let nextSeasonIndex = SEASONS.indexOf(season);
-  let nextYear = year;
-
-  for (let index = 0; index < seasonsToAdd; index += 1) {
-    nextSeasonIndex += 1;
-    if (nextSeasonIndex >= SEASONS.length) {
-      nextSeasonIndex = 0;
-      nextYear += 1;
-    }
-  }
-
-  return {
-    season: SEASONS[nextSeasonIndex],
-    year: nextYear,
-  };
+  return getBuildingAllotmentType(buildingType as keyof typeof BUILDING_DEFS);
 }
 
 function formatSignedGc(value: number) {
@@ -408,8 +377,6 @@ function ReadOnlySummary({
 
   if (action.financialType === 'build') {
     lines.push(`Build ${action.buildingType ?? 'building'}${settlement ? ` in ${settlement}` : ''}`);
-  } else if (action.financialType === 'demolish') {
-    lines.push(`Demolish ${action.buildingType ?? 'building'}${settlement ? ` in ${settlement}` : ''}`);
   } else if (action.financialType === 'recruit') {
     lines.push(`Recruit ${action.troopType ?? 'troops'}${settlement ? ` at ${settlement}` : ''}`);
   } else if (action.financialType === 'constructShip') {
@@ -483,7 +450,7 @@ export function TurnActionCard({
     setDraft((current) => ({
       ...current,
       financialType: value as TurnActionUpdateDto['financialType'],
-      buildingType: value === 'build' || value === 'demolish' ? current.buildingType : null,
+      buildingType: value === 'build' ? current.buildingType : null,
       troopType: value === 'recruit' ? current.troopType : null,
       shipType: value === 'constructShip' ? current.shipType : null,
       fleetId: value === 'constructShip' ? current.fleetId : null,
@@ -653,27 +620,6 @@ export function TurnActionCard({
                 ) : null}
               </div>
             ) : null}
-            {draft.financialType === 'demolish' ? (
-              <div className="grid gap-3 md:grid-cols-2">
-                <Select
-                  label="Building Type"
-                  options={BUILDING_OPTIONS}
-                  value={draft.buildingType ?? ''}
-                  onChange={(event) => setDraft((current) => ({
-                    ...current,
-                    buildingType: (event.target.value || null) as TurnActionUpdateDto['buildingType'],
-                  }))}
-                  disabled={!editable}
-                />
-                <Select
-                  label="Settlement"
-                  options={settlementOptions}
-                  value={draft.settlementId ?? ''}
-                  onChange={(event) => setDraft((current) => ({ ...current, settlementId: event.target.value || null }))}
-                  disabled={!editable}
-                />
-              </div>
-            ) : null}
             {draft.financialType === 'recruit' ? (
               <div className="grid gap-3 md:grid-cols-2">
                 <Select
@@ -751,8 +697,8 @@ export function TurnActionCard({
               <Select
                 label="Workflow Status"
                 options={EXECUTION_STATUS_OPTIONS}
-                value={(draft.status as TurnActionStatus) ?? 'submitted'}
-                onChange={(event) => setDraft((current) => ({ ...current, status: event.target.value as TurnActionStatus }))}
+                value={draft.status ?? 'submitted'}
+                onChange={(event) => setDraft((current) => ({ ...current, status: event.target.value as TurnActionUpdateDto['status'] }))}
               />
               <Select
                 label="Outcome"

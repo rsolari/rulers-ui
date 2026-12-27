@@ -1,7 +1,7 @@
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { TAX_TURMOIL } from '@/lib/game-logic/constants';
-import type { TaxType, TurmoilSource } from '@/types/game';
+import { TAX_TURMOIL } from '@/domain/constants';
+import type { TaxType, TurmoilSource } from '@/domain/types';
 
 interface TurmoilSummaryCardProps {
   title?: string;

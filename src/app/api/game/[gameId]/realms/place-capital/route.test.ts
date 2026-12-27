@@ -64,7 +64,7 @@ const uuidMock = vi.hoisted(() => vi.fn());
 
 vi.mock('@/db', () => ({ db: mocks.db }));
 vi.mock('@/lib/auth', () => authMocks);
-vi.mock('@/lib/game-logic/maps', () => mapMocks);
+vi.mock('@/server/services/maps', () => mapMocks);
 vi.mock('uuid', () => ({ v4: uuidMock }));
 
 import { POST } from './route';
@@ -77,7 +77,7 @@ describe('POST /api/game/[gameId]/realms/place-capital', () => {
     mocks.queryAllByTable.clear();
     uuidMock.mockReset();
     authMocks.requireGM.mockResolvedValue({ id: 'game-1' });
-    mapMocks.isSettlementHexAvailable.mockResolvedValue(true);
+    mapMocks.isSettlementHexAvailable.mockReturnValue(true);
     mocks.queryGetByTable.set(realms, {
       id: 'realm-1',
       name: 'NPC Realm',

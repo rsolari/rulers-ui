@@ -1,7 +1,7 @@
 'use client';
 
 import { Badge } from '@/components/ui/badge';
-import type { TurnEventRecord } from '@/types/game';
+import type { TurnEventRecord } from '@/types/turn';
 
 const KIND_LABELS: Record<TurnEventRecord['kind'], string> = {
   gm_event: 'Event',

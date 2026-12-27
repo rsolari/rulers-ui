@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireOwnedRealmAccess, resolveSessionFromCookies } from '@/lib/auth';
 import { apiErrorResponse } from '@/lib/api-errors';
-import { getPendingFinancialActionsForRealm } from '@/lib/turn-event-service';
+import { getPendingFinancialActionsForRealm } from '@/server/services/turn-event-service';
 
 export async function GET(
   _request: Request,

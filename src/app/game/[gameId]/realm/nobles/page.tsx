@@ -21,7 +21,7 @@ import {
   RELATIONSHIP_TABLE,
   VALUED_OBJECT_TABLE,
   VALUED_PERSON_TABLE,
-} from '@/lib/game-logic/constants';
+} from '@/domain/constants';
 import {
   generateNobleGender,
   generateNobleAge,

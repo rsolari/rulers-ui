@@ -2,13 +2,13 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/db';
 import { buildings, gosRealmMemberships, settlements, territories } from '@/db/schema';
-import { BUILDING_DEFS } from '@/lib/game-logic/constants';
+import { BUILDING_DEFS } from '@/domain/constants';
 import { entityIdSchema } from '@/lib/world-input-schemas';
 import { and, eq, inArray, or } from 'drizzle-orm';
 import { requireGM, requireOwnedRealmAccess, resolveSessionFromCookies } from '@/lib/auth';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
-import { createBuilding } from '@/lib/rules-action-service';
-import type { BuildingType } from '@/types/game';
+import { createBuilding } from '@/server/services/rules-buildings';
+import type { BuildingType } from '@/domain/types';
 
 const BUILDING_SIZE_VALUES = ['Tiny', 'Small', 'Medium', 'Large', 'Colossal'] as const;
 const BUILDING_CATEGORY_VALUES = ['Civic', 'Industrial', 'Military', 'Fortification'] as const;

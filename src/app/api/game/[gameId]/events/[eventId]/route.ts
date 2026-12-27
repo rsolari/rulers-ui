@@ -7,7 +7,7 @@ import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { parseJson } from '@/lib/json';
 import { ValidationError } from '@/lib/api-errors';
 import { randomUUID } from 'node:crypto';
-import type { TurmoilSource } from '@/types/game';
+import type { TurmoilSource } from '@/domain/types';
 import { patchTurnEventSchema } from '../schemas';
 
 export async function PATCH(

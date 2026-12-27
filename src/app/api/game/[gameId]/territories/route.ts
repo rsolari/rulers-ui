@@ -5,6 +5,7 @@ import { realms, territories, settlements, troops, siegeUnits } from '@/db/schem
 import { eq, and, inArray, sql } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { requireGM, requireGameParticipant } from '@/lib/auth';
+import { recomputeGameInitState } from '@/server/services/game-init-state';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 
 const createTerritorySchema = z.strictObject({
@@ -135,6 +136,7 @@ export async function PATCH(
             .where(inArray(siegeUnits.garrisonSettlementId, settIds))
             .run();
         }
+        if (settIds.length > 0) recomputeGameInitState(gameId, tx);
       }
 
       return null;

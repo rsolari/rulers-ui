@@ -1,4 +1,4 @@
-import type { GameInitState } from '@/types/game';
+import type { GameInitState } from '@/domain/types';
 
 export const GAME_STATUS_LABELS: Record<GameInitState, string> = {
   gm_world_setup: 'World setup',

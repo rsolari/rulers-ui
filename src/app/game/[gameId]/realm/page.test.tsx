@@ -59,7 +59,6 @@ function stubInitialLoad(patchResponse: JsonResponseMock) {
       name: 'Campaign',
       initState: 'parallel_final_setup',
       gmSetupState: 'ready',
-      turnPhase: 'Submission',
       currentYear: 1,
       currentSeason: 'Spring',
     }))

@@ -5,13 +5,13 @@ import { z } from 'zod';
 import { db } from '@/db';
 import { nobleFamilies, nobles, realms } from '@/db/schema';
 import {
-  requireInitState,
+  requireInitStateIn,
   requireOwnedRealmAccess,
   requireRealmOwner,
   resolveSessionFromCookies,
 } from '@/lib/auth';
-import { recomputeGameInitState } from '@/lib/game-init-state';
-import { appointRuler } from '@/lib/game-logic/governance';
+import { recomputeGameInitState } from '@/server/services/game-init-state';
+import { appointRuler } from '@/server/services/governance';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 
 const createRulerSchema = z.object({
@@ -109,9 +109,9 @@ export async function POST(
     }
 
     await requireRealmOwner(gameId, effectiveRealmId);
-    await requireInitState(gameId, 'parallel_final_setup', 'ready_to_start');
 
     const created = db.transaction((tx) => {
+      requireInitStateIn(tx, gameId, 'parallel_final_setup', 'ready_to_start');
       const existingRuler = tx.select({ rulerNobleId: realms.rulerNobleId })
         .from(realms)
         .where(and(eq(realms.id, effectiveRealmId), eq(realms.gameId, gameId)))
@@ -191,6 +191,7 @@ export async function POST(
         season: 'Spring',
         description: `${body.name} was appointed as ruler.`,
       });
+      recomputeGameInitState(gameId, tx);
 
       return {
         status: 201 as const,
@@ -221,7 +222,6 @@ export async function POST(
       return NextResponse.json({ error: created.error }, { status: created.status });
     }
 
-    await recomputeGameInitState(gameId);
     return NextResponse.json(created, { status: created.status });
   } catch (error) {
     return handleApiError(error);

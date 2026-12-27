@@ -10,7 +10,7 @@ const mapMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => authMocks);
-vi.mock('@/lib/game-logic/maps', () => mapMocks);
+vi.mock('@/server/services/maps', () => mapMocks);
 
 import { GET } from './route';
 

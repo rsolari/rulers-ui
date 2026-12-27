@@ -170,6 +170,63 @@ describe('ArmyPage', () => {
     expect(screen.getByText(/General:\s*General Rowan/i)).toBeInTheDocument();
   });
 
+  it('queues active players’ recruitment and fleet ship construction for the selected settlement', async () => {
+    const user = userEvent.setup();
+    useRoleMock.mockReturnValue({ role: 'player', realmId: 'realm-player', initState: 'active' });
+    const request = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        troopRecruitmentOptionsBySettlement: {
+          capital: [{ type: 'Spearmen', canRecruit: true, usesTradeAccess: false }],
+          seaport: [{ type: 'Spearmen', canRecruit: true, usesTradeAccess: true }],
+        },
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        fleets: [{ id: 'fleet-1', name: 'Blue Fleet', waterZoneType: 'ocean' }],
+        shipConstructionOptionsBySettlement: {
+          seaport: [
+            { type: 'Galley', canConstruct: true, usesTradeAccess: false },
+            { type: 'Carrack', canConstruct: true, usesTradeAccess: false },
+          ],
+        },
+      }))
+      .mockResolvedValueOnce(jsonResponse([
+        { id: 'capital', name: 'Capital', size: 'Town', kind: 'settlement' },
+        { id: 'seaport', name: 'Seaport', size: 'Town', kind: 'settlement' },
+      ]))
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ action: { id: 'recruit-draft' } }))
+      .mockResolvedValueOnce(jsonResponse({ action: { id: 'ship-draft' } }));
+    vi.stubGlobal('fetch', request);
+    render(<ArmyPage />);
+
+    await user.click(screen.getByRole('button', { name: 'Queue Recruitment' }));
+    await screen.findByRole('option', { name: 'Seaport (Town)' });
+    await user.selectOptions(screen.getByLabelText('Recruit From'), 'seaport');
+    await user.click(screen.getByRole('button', { name: 'Add to Turn' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Recruitment draft added.');
+
+    await user.click(screen.getByRole('button', { name: 'Naval Forces' }));
+    await user.click(screen.getByRole('button', { name: 'Queue Ship Construction for Blue Fleet' }));
+    await user.selectOptions(screen.getByLabelText('Construct At'), 'seaport');
+    for (const option of screen.getAllByRole('option', { name: /Galley .*incompatible with ocean fleets/ })) {
+      expect(option).toBeDisabled();
+    }
+    await user.selectOptions(screen.getByLabelText('Ship Type'), 'Carrack');
+    await user.click(screen.getByRole('button', { name: 'Add to Turn' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Ship construction draft added.');
+    expect(screen.getByRole('link', { name: 'Turn Report' })).toHaveAttribute('href', '/game/game-1/realm/report');
+
+    const orders = request.mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(orders.map(([url]) => url)).toEqual([
+      '/api/game/game-1/turn/actions',
+      '/api/game/game-1/turn/actions',
+    ]);
+    expect(orders.map(([, init]) => JSON.parse(init.body))).toMatchObject([
+      { realmId: 'realm-player', kind: 'financial', financialType: 'recruit', troopType: 'Spearmen', settlementId: 'seaport' },
+      { realmId: 'realm-player', kind: 'financial', financialType: 'constructShip', shipType: 'Carrack', settlementId: 'seaport', fleetId: 'fleet-1' },
+    ]);
+  });
+
   it('creates a fleet for a GM-managed realm using the realm settlement territory', async () => {
     const user = userEvent.setup();
 

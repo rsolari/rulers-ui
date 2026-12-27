@@ -1,4 +1,4 @@
-import type { ProductSource } from '@/lib/game-logic/trade';
+import type { ProductSource } from '@/domain/trade';
 
 export function createProductSource(
   overrides?: Partial<ProductSource> & { qualityTier?: number },

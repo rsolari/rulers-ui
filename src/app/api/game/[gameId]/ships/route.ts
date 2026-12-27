@@ -4,9 +4,10 @@ import { db } from '@/db';
 import { fleets, realms, settlements, ships, territories } from '@/db/schema';
 import { and, eq, inArray } from 'drizzle-orm';
 import { AuthError, requireGM, requireOwnedRealmAccess } from '@/lib/auth';
+import { runDirectRealmAction } from '@/lib/direct-realm-action';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
-import { recomputeGameInitState } from '@/lib/game-init-state';
-import { createShipConstruction } from '@/lib/rules-action-service';
+import { recomputeGameInitState } from '@/server/services/game-init-state';
+import { createShipConstruction } from '@/server/services/rules-naval';
 
 async function getRealmInGame(gameId: string, realmId: string) {
   return db.select({ id: realms.id })
@@ -128,15 +129,14 @@ export async function POST(
     const { gameId } = await params;
     const { realmId: requestedRealmId, gmOverride, ...input } = await parseJsonBody(request, createShipSchema);
     const { realmId, session } = await requireOwnedRealmAccess(gameId, requestedRealmId);
-    const isGm = session.role === 'gm' && session.gameId === gameId;
-
-    if (!isGm && (gmOverride !== undefined || input.instant !== undefined)) {
-      throw new AuthError('Only the GM may set gmOverride or instant', 403);
-    }
-
-    const created = await createShipConstruction(gameId, { ...input, realmId });
-
-    await recomputeGameInitState(gameId);
+    const created = runDirectRealmAction(gameId, session, 'constructShip', (tx, isGm) => {
+      if (!isGm && (gmOverride !== undefined || input.instant !== undefined)) {
+        throw new AuthError('Only the GM may set gmOverride or instant', 403);
+      }
+      const ship = createShipConstruction(gameId, { ...input, realmId }, { database: tx });
+      recomputeGameInitState(gameId, tx);
+      return ship;
+    });
 
     return NextResponse.json({
       id: created.row.id,

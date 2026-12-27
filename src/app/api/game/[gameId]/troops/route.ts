@@ -4,9 +4,10 @@ import { db } from '@/db';
 import { armies, realms, settlements, territories, troops } from '@/db/schema';
 import { and, eq, inArray } from 'drizzle-orm';
 import { AuthError, requireGM, requireOwnedRealmAccess } from '@/lib/auth';
+import { runDirectRealmAction } from '@/lib/direct-realm-action';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
-import { recomputeGameInitState } from '@/lib/game-init-state';
-import { createTroopRecruitment } from '@/lib/rules-action-service';
+import { recomputeGameInitState } from '@/server/services/game-init-state';
+import { createTroopRecruitment } from '@/server/services/rules-military';
 
 async function getRealmInGame(gameId: string, realmId: string) {
   return db.select({ id: realms.id })
@@ -139,17 +140,17 @@ export async function POST(
     const { gameId } = await params;
     const { realmId: requestedRealmId, chargeGosId, ...input } = await parseJsonBody(request, createTroopSchema);
     const { realmId, session } = await requireOwnedRealmAccess(gameId, requestedRealmId);
-    const isGm = session.role === 'gm' && session.gameId === gameId;
-
-    if (!isGm && (input.gmOverride !== undefined || input.instant !== undefined)) {
-      throw new AuthError('Only the GM may set gmOverride or instant', 403);
-    }
-
-    const created = await createTroopRecruitment(gameId, { ...input, realmId }, {
-      chargeGosId: isGm && chargeGosId ? chargeGosId : null,
+    const created = runDirectRealmAction(gameId, session, 'recruit', (tx, isGm) => {
+      if (!isGm && (input.gmOverride !== undefined || input.instant !== undefined)) {
+        throw new AuthError('Only the GM may set gmOverride or instant', 403);
+      }
+      const troop = createTroopRecruitment(gameId, { ...input, realmId }, {
+        database: tx,
+        chargeGosId: isGm && chargeGosId ? chargeGosId : null,
+      });
+      recomputeGameInitState(gameId, tx);
+      return troop;
     });
-
-    await recomputeGameInitState(gameId);
 
     return NextResponse.json({
       id: created.row.id,

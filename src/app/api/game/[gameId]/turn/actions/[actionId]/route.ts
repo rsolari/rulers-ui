@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { AuthError } from '@/lib/auth';
 import { createRouteHandler, parseJsonBody } from '@/lib/route-handler';
 import { gmTurnActionPatchSchema, playerTurnActionPatchSchema } from '@/lib/turn-action-input';
-import { deleteAction, updateAction } from '@/lib/turn-action-service';
+import { deleteAction, updateAction } from '@/server/services/turn-action-service';
 import { parseTurnQuery, realmQuerySchema, requireTurnRealm, requireTurnSession, turnActor } from '../../request';
 
 export const PATCH = createRouteHandler<{ gameId: string; actionId: string }>(async (request, { params: { gameId, actionId } }) => {

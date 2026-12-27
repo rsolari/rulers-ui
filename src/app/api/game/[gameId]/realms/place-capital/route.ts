@@ -7,9 +7,9 @@ import { buildings, games, industries, realms, resourceSites, settlements, terri
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { entityIdSchema, settlementSizeSchema } from '@/lib/world-input-schemas';
 import { requireGM } from '@/lib/auth';
-import { isSettlementHexAvailable } from '@/lib/game-logic/maps';
-import { calculateRealmStartingTreasury, initializeRealmCapital } from '@/lib/game-logic/realm-bootstrap';
-import type { Season } from '@/types/game';
+import { isSettlementHexAvailable } from '@/server/services/maps';
+import { calculateRealmStartingTreasury, initializeRealmCapital } from '@/server/services/realm-bootstrap';
+import type { Season } from '@/domain/types';
 
 const placeCapitalSchema = z.strictObject({
   realmId: entityIdSchema,
@@ -28,105 +28,86 @@ export async function POST(
     await requireGM(gameId);
     const { realmId, territoryId, hexId, capitalName, capitalSize } = await parseJsonBody(request, placeCapitalSchema);
 
-    const realm = await db.select({
-      id: realms.id,
-      name: realms.name,
-      isNPC: realms.isNPC,
-      treasury: realms.treasury,
-      traditions: realms.traditions,
-    })
-      .from(realms)
-      .where(and(eq(realms.id, realmId), eq(realms.gameId, gameId)))
-      .get();
+    return db.transaction((tx) => {
+      const realm = tx.select({
+        name: realms.name,
+        isNPC: realms.isNPC,
+        treasury: realms.treasury,
+        traditions: realms.traditions,
+      }).from(realms).where(and(eq(realms.id, realmId), eq(realms.gameId, gameId))).get();
+      if (!realm) {
+        return NextResponse.json({ error: 'Realm not found' }, { status: 404 });
+      }
+      if (!realm.isNPC) {
+        return NextResponse.json({ error: 'Capital placement is only available for NPC realms' }, { status: 400 });
+      }
 
-    if (!realm) {
-      return NextResponse.json({ error: 'Realm not found' }, { status: 404 });
-    }
+      const territory = tx.select({
+        id: territories.id,
+        name: territories.name,
+        realmId: territories.realmId,
+        foodCapBase: territories.foodCapBase,
+        foodCapBonus: territories.foodCapBonus,
+      }).from(territories).where(and(eq(territories.id, territoryId), eq(territories.gameId, gameId))).get();
+      if (!territory) {
+        return NextResponse.json({ error: 'Territory not found' }, { status: 404 });
+      }
+      if (territory.realmId !== realmId) {
+        return NextResponse.json({ error: 'Territory does not belong to this realm' }, { status: 400 });
+      }
 
-    if (!realm.isNPC) {
-      return NextResponse.json({ error: 'Capital placement is only available for NPC realms' }, { status: 400 });
-    }
-
-    const territory = await db.select({
-      id: territories.id,
-      name: territories.name,
-      realmId: territories.realmId,
-      foodCapBase: territories.foodCapBase,
-      foodCapBonus: territories.foodCapBonus,
-    })
-      .from(territories)
-      .where(and(eq(territories.id, territoryId), eq(territories.gameId, gameId)))
-      .get();
-
-    if (!territory) {
-      return NextResponse.json({ error: 'Territory not found' }, { status: 404 });
-    }
-
-    if (territory.realmId !== realmId) {
-      return NextResponse.json({ error: 'Territory does not belong to this realm' }, { status: 400 });
-    }
-
-    const game = await db.select({
-      currentYear: games.currentYear,
-      currentSeason: games.currentSeason,
-    }).from(games).where(eq(games.id, gameId)).get();
-
-    if (!game) {
-      return NextResponse.json({ error: 'Game not found' }, { status: 404 });
-    }
-
-    const isValidHex = await isSettlementHexAvailable(db, territoryId, hexId);
-    if (!isValidHex) {
-      return NextResponse.json(
-        { error: 'Capital must be placed on an unoccupied land hex in the territory' },
-        { status: 400 },
-      );
-    }
-
-    const { traditions } = realm;
-
-    const territorySettlements = await db.select().from(settlements)
-      .where(eq(settlements.territoryId, territoryId))
-      .all();
-    const territoryBuildings = await db.select().from(buildings)
-      .where(eq(buildings.territoryId, territoryId))
-      .all();
-    const territoryResourceSites = await db.select().from(resourceSites)
-      .where(eq(resourceSites.territoryId, territoryId))
-      .all();
-    const territoryIndustries = territoryResourceSites.length > 0
-      ? await db.select().from(industries)
-        .where(inArray(industries.resourceSiteId, territoryResourceSites.map((resourceSite) => resourceSite.id)))
-        .all()
-      : [];
-    const capitalSettlementId = uuid();
-    const startingTreasury = realm.treasury === 0
-      ? calculateRealmStartingTreasury({
-        realmId,
-        realmName: realm.name,
-        territory,
-        settlements: territorySettlements,
-        buildings: territoryBuildings,
-        resourceSites: territoryResourceSites,
-        industries: territoryIndustries,
-        capitalSettlementId,
-        capitalName,
-        capitalSize,
-        currentYear: game.currentYear,
-        currentSeason: game.currentSeason as Season,
-        traditions,
-        taxType: 'Tribute',
-      })
-      : realm.treasury;
-
-    const result = db.transaction((tx) => {
+      const game = tx.select({
+        currentYear: games.currentYear,
+        currentSeason: games.currentSeason,
+      }).from(games).where(eq(games.id, gameId)).get();
+      if (!game) {
+        return NextResponse.json({ error: 'Game not found' }, { status: 404 });
+      }
+      if (!isSettlementHexAvailable(tx, territoryId, hexId)) {
+        return NextResponse.json(
+          { error: 'Capital must be placed on an unoccupied land hex in the territory' },
+          { status: 400 },
+        );
+      }
       const existingCapital = tx.select({ id: settlements.id })
         .from(settlements)
         .where(and(eq(settlements.realmId, realmId), eq(settlements.isCapital, true)))
         .get();
-      if (existingCapital) return null;
+      if (existingCapital) {
+        return NextResponse.json({ error: 'Realm already has a capital' }, { status: 409 });
+      }
 
-      const capitalResult = initializeRealmCapital(tx, {
+      const { traditions } = realm;
+      const capitalSettlementId = uuid();
+      let startingTreasury: number | null = null;
+      if (realm.treasury === 0) {
+        const territorySettlements = tx.select().from(settlements).where(eq(settlements.territoryId, territoryId)).all();
+        const territoryBuildings = tx.select().from(buildings).where(eq(buildings.territoryId, territoryId)).all();
+        const territoryResourceSites = tx.select().from(resourceSites).where(eq(resourceSites.territoryId, territoryId)).all();
+        const territoryIndustries = territoryResourceSites.length > 0
+          ? tx.select().from(industries)
+            .where(inArray(industries.resourceSiteId, territoryResourceSites.map((resourceSite) => resourceSite.id)))
+            .all()
+          : [];
+        startingTreasury = calculateRealmStartingTreasury({
+          realmId,
+          realmName: realm.name,
+          territory,
+          settlements: territorySettlements,
+          buildings: territoryBuildings,
+          resourceSites: territoryResourceSites,
+          industries: territoryIndustries,
+          capitalSettlementId,
+          capitalName,
+          capitalSize,
+          currentYear: game.currentYear,
+          currentSeason: game.currentSeason as Season,
+          traditions,
+          taxType: 'Tribute',
+        });
+      }
+
+      initializeRealmCapital(tx, {
         realmId,
         territoryId,
         capitalHexId: hexId,
@@ -136,24 +117,12 @@ export async function POST(
         traditions,
       });
 
-      if (realm.treasury === 0) {
-        tx.update(realms)
-          .set({ treasury: startingTreasury })
-          .where(eq(realms.id, realmId))
-          .run();
+      if (startingTreasury !== null) {
+        tx.update(realms).set({ treasury: startingTreasury }).where(eq(realms.id, realmId)).run();
       }
 
-      return capitalResult;
-    }, { behavior: 'immediate' });
-
-    if (!result) {
-      return NextResponse.json({ error: 'Realm already has a capital' }, { status: 409 });
-    }
-
-    return NextResponse.json({
-      capitalSettlementId: result.capitalSettlementId,
-      capitalName,
-    }, { status: 201 });
+      return NextResponse.json({ capitalSettlementId, capitalName }, { status: 201 });
+    });
   } catch (error) {
     return handleApiError(error);
   }

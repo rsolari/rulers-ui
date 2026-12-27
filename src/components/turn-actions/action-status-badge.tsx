@@ -1,7 +1,7 @@
 'use client';
 
 import { Badge } from '@/components/ui/badge';
-import type { ActionKind, TurnActionOutcome, TurnActionStatus } from '@/types/game';
+import type { ActionKind, TurnActionOutcome, TurnActionStatus } from '@/domain/types';
 
 const STATUS_VARIANTS: Record<TurnActionStatus, 'default' | 'gold' | 'green'> = {
   draft: 'default',

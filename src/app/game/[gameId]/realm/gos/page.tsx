@@ -17,7 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { InlineMutationMessage } from '@/components/ui/mutation-feedback';
 import { useRole } from '@/hooks/use-role';
 import { getApiErrorMessage, requestJson } from '@/lib/api-client';
-import type { GOSType } from '@/types/game';
+import type { GOSType } from '@/domain/types';
 
 const GOS_TYPE_OPTIONS = [
   { value: 'Guild', label: 'Guild' },

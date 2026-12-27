@@ -2,7 +2,7 @@ import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { requireGame, requireOwnedRealmAccess } from '@/lib/auth';
-import { designateHeir } from '@/lib/game-logic/governance';
+import { designateHeir } from '@/server/services/governance';
 
 import { idSchema, officeAssignmentSchema } from '../schemas';
 

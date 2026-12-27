@@ -1,5 +1,5 @@
 import type { GameDto } from '@/types/api';
-import type { GameInitState, GMSetupState, PlayerSetupState } from '@/types/game';
+import type { GameInitState, GMSetupState, PlayerSetupState } from '@/domain/types';
 
 export type GameShellRole = 'gm' | 'player' | null;
 

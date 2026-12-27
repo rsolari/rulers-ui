@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => {
   const select = vi.fn(() => ({ from: selectFrom }));
 
   const tx = {
+    select,
     insert: vi.fn((table: unknown) => ({
       values: (values: Record<string, unknown>) => ({
         run: () => {
@@ -38,7 +39,7 @@ const mocks = vi.hoisted(() => {
     })),
   };
 
-  const transaction = vi.fn((callback: (txArg: typeof tx) => void) => callback(tx));
+  const transaction = vi.fn((callback: (txArg: typeof tx) => unknown) => callback(tx));
 
   return {
     db: { select, transaction },
@@ -50,7 +51,7 @@ const mocks = vi.hoisted(() => {
 
 const authMocks = vi.hoisted(() => ({
   requireGM: vi.fn(),
-  requireInitState: vi.fn(),
+  requireInitStateIn: vi.fn(),
   generateGameCode: vi.fn(),
   isAuthError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'status' in error),
 }));
@@ -87,7 +88,7 @@ const mapMocks = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock('@/lib/game-logic/maps', () => mapMocks);
+vi.mock('@/server/services/maps', () => mapMocks);
 
 const uuidMock = vi.hoisted(() => vi.fn());
 vi.mock('uuid', () => ({ v4: uuidMock }));
@@ -103,8 +104,9 @@ describe('POST /api/game/[gameId]/setup', () => {
     authMocks.generateGameCode.mockReset();
     mapMocks.getCuratedMapDefinition.mockClear();
     mapMocks.importCuratedGameMap.mockClear();
-    mocks.queryGetByTable.set(games, {
+    authMocks.requireInitStateIn.mockReturnValue({
       id: 'game-1',
+      initState: 'gm_world_setup',
       currentYear: 1,
       currentSeason: 'Spring',
     });
@@ -128,7 +130,6 @@ describe('POST /api/game/[gameId]/setup', () => {
 
   it('creates player slots, settlements, and transitions to realm creation', async () => {
     authMocks.requireGM.mockResolvedValue({ id: 'game-1' });
-    authMocks.requireInitState.mockResolvedValue({ id: 'game-1', initState: 'gm_world_setup' });
     authMocks.generateGameCode.mockReturnValue('CLAIM1');
 
     uuidMock
@@ -223,7 +224,6 @@ describe('POST /api/game/[gameId]/setup', () => {
         values: {
           initState: 'player_invites_open',
           gmSetupState: 'configuring',
-          turnPhase: 'Submission',
         },
       },
     ]);
@@ -240,7 +240,6 @@ describe('POST /api/game/[gameId]/setup', () => {
 
   it('inserts npc realms before npc territories that reference them', async () => {
     authMocks.requireGM.mockResolvedValue({ id: 'game-1' });
-    authMocks.requireInitState.mockResolvedValue({ id: 'game-1', initState: 'gm_world_setup' });
 
     let uuidCounter = 0;
     uuidMock.mockImplementation(() => `uuid-${++uuidCounter}`);
@@ -481,7 +480,6 @@ describe('POST /api/game/[gameId]/setup', () => {
         values: {
           initState: 'player_invites_open',
           gmSetupState: 'configuring',
-          turnPhase: 'Submission',
         },
       },
     ]);
@@ -498,7 +496,6 @@ describe('POST /api/game/[gameId]/setup', () => {
 
   it('adds wooden fortifications to initial towns and stone fortifications to initial cities', async () => {
     authMocks.requireGM.mockResolvedValue({ id: 'game-1' });
-    authMocks.requireInitState.mockResolvedValue({ id: 'game-1', initState: 'gm_world_setup' });
 
     let uuidCounter = 0;
     uuidMock.mockImplementation(() => `uuid-${++uuidCounter}`);
@@ -605,7 +602,6 @@ describe('POST /api/game/[gameId]/setup', () => {
 
   it('rejects duplicate settlement placements inside the same territory', async () => {
     authMocks.requireGM.mockResolvedValue({ id: 'game-1' });
-    authMocks.requireInitState.mockResolvedValue({ id: 'game-1', initState: 'gm_world_setup' });
 
     const response = await POST(new Request('http://localhost/api/game/game-1/setup', {
       method: 'POST',

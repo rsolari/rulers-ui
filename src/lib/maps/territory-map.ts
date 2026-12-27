@@ -1,3 +1,4 @@
+import { getHexCoordKey, HEX_DIRECTIONS } from '@/domain/hex-coordinates';
 import type {
   CuratedMapDefinition,
   GameMapData,
@@ -43,24 +44,11 @@ function sortHexes<T extends { q: number; r: number }>(left: T, right: T) {
   return left.q - right.q;
 }
 
-const HEX_DIRECTIONS = [
-  { q: 1, r: 0 },
-  { q: 1, r: -1 },
-  { q: 0, r: -1 },
-  { q: -1, r: 0 },
-  { q: -1, r: 1 },
-  { q: 0, r: 1 },
-] as const;
-
-export function getTerritoryMapHexKey(q: number, r: number) {
-  return `${q}:${r}`;
-}
-
 function buildWaterContextHexKeySet(
   hexes: Array<{ q: number; r: number; hexKind: MapHexKind; waterKind: WaterHexKind | null; isTerritoryHex: boolean }>
 ) {
   const territoryHexes = hexes.filter((hex) => hex.isTerritoryHex);
-  const hexesByCoord = new Map(hexes.map((hex) => [getTerritoryMapHexKey(hex.q, hex.r), hex]));
+  const hexesByCoord = new Map(hexes.map((hex) => [getHexCoordKey(hex.q, hex.r), hex]));
   const includedWaterHexKeys = new Set<string>();
 
   // BFS: start from water hexes adjacent to territory, flood-fill connected water
@@ -70,7 +58,7 @@ function buildWaterContextHexKeySet(
 
   for (const hex of territoryHexes) {
     for (const direction of HEX_DIRECTIONS) {
-      const neighborKey = getTerritoryMapHexKey(hex.q + direction.q, hex.r + direction.r);
+      const neighborKey = getHexCoordKey(hex.q + direction.q, hex.r + direction.r);
       const neighbor = hexesByCoord.get(neighborKey);
 
       if (!neighbor || neighbor.hexKind !== 'water') {
@@ -90,7 +78,7 @@ function buildWaterContextHexKeySet(
     if (!hex) continue;
 
     for (const direction of HEX_DIRECTIONS) {
-      const neighborKey = getTerritoryMapHexKey(hex.q + direction.q, hex.r + direction.r);
+      const neighborKey = getHexCoordKey(hex.q + direction.q, hex.r + direction.r);
       if (includedWaterHexKeys.has(neighborKey)) continue;
 
       const neighbor = hexesByCoord.get(neighborKey);
@@ -111,12 +99,12 @@ function buildNeighborTerritoryIdSet(
   hexes: Array<{ q: number; r: number; territoryId: string | null; isTerritoryHex: boolean }>
 ) {
   const territoryHexes = hexes.filter((hex) => hex.isTerritoryHex);
-  const hexesByCoord = new Map(hexes.map((hex) => [getTerritoryMapHexKey(hex.q, hex.r), hex]));
+  const hexesByCoord = new Map(hexes.map((hex) => [getHexCoordKey(hex.q, hex.r), hex]));
   const neighborTerritoryIds = new Set<string>();
 
   for (const hex of territoryHexes) {
     for (const direction of HEX_DIRECTIONS) {
-      const neighborKey = getTerritoryMapHexKey(hex.q + direction.q, hex.r + direction.r);
+      const neighborKey = getHexCoordKey(hex.q + direction.q, hex.r + direction.r);
       const neighbor = hexesByCoord.get(neighborKey);
 
       if (!neighbor?.territoryId || neighbor.isTerritoryHex) {
@@ -138,7 +126,7 @@ export function buildCuratedTerritoryMapData(
   const territoryHexes = definition.hexes
     .toSorted(sortHexes)
     .map((hex) => ({
-      id: getTerritoryMapHexKey(hex.q, hex.r),
+      id: getHexCoordKey(hex.q, hex.r),
       q: hex.q,
       r: hex.r,
       hexKind: hex.kind,
@@ -162,7 +150,7 @@ export function buildCuratedTerritoryMapData(
     territoryId: territoryKey,
     territoryName,
     suggestedStartHexId: suggestedStart
-      ? getTerritoryMapHexKey(suggestedStart.hex.q, suggestedStart.hex.r)
+      ? getHexCoordKey(suggestedStart.hex.q, suggestedStart.hex.r)
       : null,
     selectableHexIds: territoryHexes
       .filter((hex) => hex.isTerritoryHex && hex.hexKind === 'land')

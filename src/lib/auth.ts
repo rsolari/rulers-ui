@@ -3,7 +3,7 @@ import { cookies } from 'next/headers';
 import { and, eq, gt, lte } from 'drizzle-orm';
 import { db, type DatabaseExecutor } from '@/db';
 import { authSessions, games, playerSlots, realms } from '@/db/schema';
-import type { GameInitState, GMSetupState, PlayerSetupState } from '@/types/game';
+import type { GameInitState, GMSetupState, PlayerSetupState } from '@/domain/types';
 
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 30;
 export const sessionCookieName = 'rulers-session';
@@ -127,10 +127,14 @@ export async function resolveSessionFromCookies(): Promise<PublicSession> {
   return row ? publicSession(row) : NULL_SESSION;
 }
 
-export async function requireGame(gameId: string) {
-  const game = db.select().from(games).where(eq(games.id, gameId)).get();
+function getRequiredGame(database: DatabaseExecutor, gameId: string) {
+  const game = database.select().from(games).where(eq(games.id, gameId)).get();
   if (!game) throw new AuthError('Game not found', 404);
   return game;
+}
+
+export async function requireGame(gameId: string) {
+  return getRequiredGame(db, gameId);
 }
 
 export async function isGameGM(gameId: string): Promise<boolean> {
@@ -152,7 +156,11 @@ export async function requirePlayerSlot(gameId: string) {
 }
 
 export async function requireInitState(gameId: string, ...allowedStates: GameInitState[]) {
-  const game = await requireGame(gameId);
+  return requireInitStateIn(db, gameId, ...allowedStates);
+}
+
+export function requireInitStateIn(database: DatabaseExecutor, gameId: string, ...allowedStates: GameInitState[]) {
+  const game = getRequiredGame(database, gameId);
   if (!allowedStates.includes(game.initState)) {
     throw new AuthError(`Game must be in ${allowedStates.join(' or ')}`, 403);
   }

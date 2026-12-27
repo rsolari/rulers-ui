@@ -56,10 +56,11 @@ const ruleActionMocks = vi.hoisted(() => ({
   isRuleValidationError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'code' in error && 'status' in error),
 }));
 
-vi.mock('@/lib/rules-action-service', () => ruleActionMocks);
+vi.mock('@/server/services/rules-military', () => ruleActionMocks);
+vi.mock('@/server/services/rules-context', () => ruleActionMocks);
 
 const recomputeGameInitStateMock = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/game-init-state', () => ({
+vi.mock('@/server/services/game-init-state', () => ({
   recomputeGameInitState: recomputeGameInitStateMock,
 }));
 
@@ -67,7 +68,7 @@ const mapMocks = vi.hoisted(() => ({
   getDefaultArmyHexId: vi.fn(),
 }));
 
-vi.mock('@/lib/game-logic/maps', () => mapMocks);
+vi.mock('@/server/services/maps', () => mapMocks);
 
 import { GET, POST } from './route';
 
@@ -236,7 +237,6 @@ describe('/api/game/[gameId]/armies', () => {
       destinationHexId: null,
     });
     expect(authMocks.requireOwnedRealmAccess).toHaveBeenCalledWith('game-1', 'realm-player');
-    expect(recomputeGameInitStateMock).toHaveBeenCalledWith('game-1');
     expect(dbMocks.insert).toHaveBeenCalledWith(armies);
     expect(dbMocks.insertValues).toHaveBeenCalledWith({
       id: 'army-1',

@@ -4,9 +4,9 @@ import { z } from 'zod';
 import { db } from '@/db';
 import { nobles, realms, turnActions } from '@/db/schema';
 import { AuthError, requireGM, requireGameParticipant } from '@/lib/auth';
-import { normalizeEconomicModifiers } from '@/lib/game-logic/economic-modifiers';
+import { normalizeEconomicModifiers } from '@/domain/economic-modifiers';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
-import { createEvent, getEventsForGame } from '@/lib/turn-event-service';
+import { createEvent, getEventsForGame } from '@/server/services/turn-event-service';
 import { createTurnEventSchema, eventSeasonSchema } from './schemas';
 
 export async function GET(

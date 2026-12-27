@@ -17,7 +17,7 @@ import {
 import { and, eq, isNull, or } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { AuthError, requireGameParticipant } from '@/lib/auth';
-import { loadGuildIncomeDetailForGos } from '@/lib/gos-income';
+import { loadGuildIncomeDetailForGos } from '@/server/services/gos-income';
 
 const buildingSettlementTerritory = alias(territories, 'building_settlement_territory');
 

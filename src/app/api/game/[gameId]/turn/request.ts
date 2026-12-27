@@ -4,7 +4,7 @@ import { AuthError, requireRealmOwner, resolveSessionFromCookies } from '@/lib/a
 import { parseJsonBody } from '@/lib/route-handler';
 import { turnSelectorSchema } from '@/lib/turn-action-input';
 import { getTurnActorLabel } from '@/lib/turn-actors';
-import type { TurnReportRecord } from '@/types/game';
+import type { TurnReportRecord } from '@/types/turn';
 
 interface TurnSession {
   role: 'gm' | 'player' | null;

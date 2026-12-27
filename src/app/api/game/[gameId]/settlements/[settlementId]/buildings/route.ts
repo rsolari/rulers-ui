@@ -4,14 +4,12 @@ import { db } from '@/db';
 import { buildings, settlements, territories } from '@/db/schema';
 import { and, eq } from 'drizzle-orm';
 import { AuthError, requireOwnedRealmAccess } from '@/lib/auth';
+import { runDirectRealmAction } from '@/lib/direct-realm-action';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
-import {
-  createBuilding,
-  isRuleValidationError,
-  prepareRealmBuildingCreation,
-} from '@/lib/rules-action-service';
-import { BUILDING_DEFS, BUILDING_SIZE_DATA } from '@/lib/game-logic/constants';
-import type { BuildingSize, BuildingType } from '@/types/game';
+import { createBuilding, prepareRealmBuildingCreation } from '@/server/services/rules-buildings';
+import { isRuleValidationError } from '@/server/services/rules-context';
+import { BUILDING_DEFS, BUILDING_SIZE_DATA, formatBuildingPrerequisite } from '@/domain/constants';
+import type { BuildingType } from '@/domain/types';
 
 const BUILDING_SIZE_VALUES = ['Tiny', 'Small', 'Medium', 'Large', 'Colossal'] as const;
 
@@ -74,7 +72,7 @@ function getBuildingConstructionOptions(
         cost: prepared.cost.total,
         usesTradeAccess: prepared.cost.usesTradeAccess,
         constructionTurns: prepared.constructionTurns,
-        prerequisites: def.prerequisites,
+        prerequisites: def.prerequisites.map(formatBuildingPrerequisite),
         description: def.description,
         takesBuildingSlot: def.takesBuildingSlot !== false,
       };
@@ -88,7 +86,7 @@ function getBuildingConstructionOptions(
           cost: sizeData.buildCost,
           usesTradeAccess: false,
           constructionTurns: sizeData.buildTime,
-          prerequisites: def.prerequisites,
+          prerequisites: def.prerequisites.map(formatBuildingPrerequisite),
           description: def.description,
           takesBuildingSlot: def.takesBuildingSlot !== false,
           reason: error.code,
@@ -150,40 +148,13 @@ export async function POST(
     if (!settlement.realmId) {
       return NextResponse.json({ error: 'Settlement is not attached to a realm' }, { status: 409 });
     }
-    const { session } = await requireOwnedRealmAccess(gameId, settlement.realmId);
-    const isGm = session.role === 'gm' && session.gameId === gameId;
-
     const body = await parseJsonBody(request, createSettlementBuildingSchema);
-
-    if (!isGm && (body.gmOverride !== undefined || body.instant !== undefined)) {
-      throw new AuthError('Only the GM may set gmOverride or instant', 403);
-    }
-
-    const input: {
-      settlementId: string;
-      type: string;
-      technicalKnowledgeKey?: string | null;
-      material?: string | null;
-      ownerGosId?: string | null;
-      allottedGosId?: string | null;
-      wallSize?: BuildingSize | null;
-      gmOverride?: boolean;
-      instant?: boolean;
-    } = {
-      settlementId,
-      type: body.type,
-    };
-
-    if (body.technicalKnowledgeKey !== undefined) input.technicalKnowledgeKey = body.technicalKnowledgeKey;
-    if (body.material !== undefined) input.material = body.material;
-    if (body.ownerGosId !== undefined) input.ownerGosId = body.ownerGosId;
-    if (body.allottedGosId !== undefined) input.allottedGosId = body.allottedGosId;
-    if (body.wallSize !== undefined) input.wallSize = body.wallSize;
-    if (isGm && body.gmOverride !== undefined) input.gmOverride = body.gmOverride;
-    if (isGm && body.instant !== undefined) input.instant = body.instant;
-
-    const created = await createBuilding(gameId, input, {
-      chargeTreasury: true,
+    const { session } = await requireOwnedRealmAccess(gameId, settlement.realmId);
+    const created = runDirectRealmAction(gameId, session, 'build', (tx, isGm) => {
+      if (!isGm && (body.gmOverride !== undefined || body.instant !== undefined)) {
+        throw new AuthError('Only the GM may set gmOverride or instant', 403);
+      }
+      return createBuilding(gameId, { ...body, settlementId }, { database: tx, chargeTreasury: true });
     });
 
     return NextResponse.json({

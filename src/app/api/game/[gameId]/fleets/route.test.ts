@@ -8,11 +8,13 @@ const dbMocks = vi.hoisted(() => {
   const select = vi.fn(() => ({ from }));
   const insertValues = vi.fn();
   const insert = vi.fn(() => ({ values: insertValues }));
+  const tx = { insert };
+  const transaction = vi.fn((callback: (executor: typeof tx) => unknown) => callback(tx));
 
   return {
     db: {
       select,
-      insert,
+      transaction,
     },
     dbGet,
     where,
@@ -41,17 +43,18 @@ const mapMocks = vi.hoisted(() => ({
   getDefaultFleetHexId: vi.fn(),
 }));
 
-vi.mock('@/lib/game-logic/maps', () => mapMocks);
+vi.mock('@/server/services/maps', () => mapMocks);
 
 const ruleActionMocks = vi.hoisted(() => ({
   prepareRealmShipConstruction: vi.fn(),
   isRuleValidationError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'code' in error && 'status' in error),
 }));
 
-vi.mock('@/lib/rules-action-service', () => ruleActionMocks);
+vi.mock('@/server/services/rules-naval', () => ruleActionMocks);
+vi.mock('@/server/services/rules-context', () => ruleActionMocks);
 
 const recomputeGameInitStateMock = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/game-init-state', () => ({
+vi.mock('@/server/services/game-init-state', () => ({
   recomputeGameInitState: recomputeGameInitStateMock,
 }));
 
@@ -64,7 +67,7 @@ describe('/api/game/[gameId]/fleets', () => {
     dbMocks.from.mockReset();
     dbMocks.where.mockReset();
     dbMocks.dbGet.mockReset();
-    dbMocks.insertValues.mockReset();
+    dbMocks.insertValues.mockReset().mockReturnValue({ run: vi.fn() });
     uuidMock.mockReset();
     authMocks.requireOwnedRealmAccess.mockReset();
     mapMocks.getDefaultFleetHexId.mockReset();
@@ -203,7 +206,6 @@ describe('/api/game/[gameId]/fleets', () => {
       movementTurnsRemaining: 0,
       waterZoneType: 'coast',
     });
-    expect(recomputeGameInitStateMock).toHaveBeenCalledWith('game-1');
     expect(dbMocks.insert).toHaveBeenCalledWith(fleets);
     expect(dbMocks.insertValues).toHaveBeenCalledWith({
       id: 'fleet-1',

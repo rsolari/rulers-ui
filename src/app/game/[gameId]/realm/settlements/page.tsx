@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { Plus } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -13,8 +14,8 @@ import { Select } from '@/components/ui/select';
 import { NobleAssignmentSelect } from '@/components/governance/NobleAssignmentSelect';
 import { useRole } from '@/hooks/use-role';
 import { getApiErrorMessage, requestJson } from '@/lib/api-client';
-import { BUILDING_DEFS, getEligibleBuildingUpgradeTargets, SETTLEMENT_DATA } from '@/lib/game-logic/constants';
-import type { BuildingSize, BuildingType, SettlementKind, SettlementSize } from '@/types/game';
+import { BUILDING_DEFS, getEligibleBuildingUpgradeTargets, SETTLEMENT_DATA } from '@/domain/constants';
+import type { BuildingSize, BuildingType, SettlementKind, SettlementSize } from '@/domain/types';
 
 interface GoverningNoble {
   id: string;
@@ -56,8 +57,8 @@ const GOS_UNLOCKED_BUILDINGS: Record<string, string[]> = (() => {
   const map: Record<string, string[]> = { Guild: [], Order: [], Society: [] };
   for (const [type, def] of Object.entries(BUILDING_DEFS)) {
     for (const prereq of def.prerequisites) {
-      if (prereq === 'Guild' || prereq === 'Order' || prereq === 'Society') {
-        map[prereq].push(type);
+      if (prereq.kind === 'allotment') {
+        map[prereq.gosType].push(type);
       }
     }
   }
@@ -126,6 +127,9 @@ export default function SettlementsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const isSetup = initState === 'parallel_final_setup' || initState === 'ready_to_start' || isGmManaging;
+  const queueTurnAction = role === 'player' && initState === 'active';
+  const canBuild = isSetup || queueTurnAction;
+  const canUpgrade = isSetup;
 
   useEffect(() => {
     if (!realmId) return;
@@ -172,6 +176,7 @@ export default function SettlementsPage() {
   const [buildingOwnerSuccessId, setBuildingOwnerSuccessId] = useState<string | null>(null);
   const [cancelErrorById, setCancelErrorById] = useState<Record<string, string>>({});
   const [buildError, setBuildError] = useState<string | null>(null);
+  const [queuedBuilding, setQueuedBuilding] = useState(false);
   const [upgradeSettlementId, setUpgradeSettlementId] = useState<string | null>(null);
   const [upgradeBuildingId, setUpgradeBuildingId] = useState<string | null>(null);
   const [upgradeBuildingLabel, setUpgradeBuildingLabel] = useState('');
@@ -376,32 +381,42 @@ export default function SettlementsPage() {
   }
 
   async function constructBuilding() {
-    if (!buildSettlementId || !selectedBuildingType) return;
+    if (!canBuild || !buildSettlementId || !selectedOption?.canBuild) return;
     setBuildError(null);
+    setQueuedBuilding(false);
     setBuildingLoading(true);
+    const fallback = queueTurnAction ? 'Failed to queue building construction' : 'Construction failed';
 
     try {
-      const body: Record<string, string> = { type: selectedBuildingType };
-      if (FORTIFICATION_MATERIAL_TYPES.has(selectedBuildingType)) {
-        body.material = selectedMaterial;
-      }
-      if (selectedAllottedGosId) {
-        body.allottedGosId = selectedAllottedGosId;
-      }
-
-      await requestJson<{ id: string }>(
-        `/api/game/${gameId}/settlements/${buildSettlementId}/buildings`,
+      const choices = {
+        material: FORTIFICATION_MATERIAL_TYPES.has(selectedBuildingType) ? selectedMaterial : undefined,
+        allottedGosId: selectedAllottedGosId || undefined,
+      };
+      const endpoint = queueTurnAction ? 'turn/actions' : `settlements/${buildSettlementId}/buildings`;
+      await requestJson(
+        `/api/game/${gameId}/${endpoint}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
+          body: JSON.stringify(queueTurnAction ? {
+            ...choices,
+            kind: 'financial',
+            financialType: 'build',
+            buildingType: selectedBuildingType,
+            settlementId: buildSettlementId,
+            cost: selectedOption.cost,
+          } : { ...choices, type: selectedBuildingType }),
         },
-        'Construction failed',
+        fallback,
       );
-      await refreshSettlements();
+      if (queueTurnAction) {
+        setQueuedBuilding(true);
+      } else {
+        await refreshSettlements();
+      }
       setBuildSettlementId(null);
     } catch (error) {
-      setBuildError(getApiErrorMessage(error, 'Construction failed'));
+      setBuildError(getApiErrorMessage(error, fallback));
     } finally {
       setBuildingLoading(false);
     }
@@ -460,7 +475,7 @@ export default function SettlementsPage() {
   }
 
   async function applyUpgrade() {
-    if (!upgradeSettlementId || !upgradeBuildingId || !selectedUpgradeType) return;
+    if (!canUpgrade || !upgradeSettlementId || !upgradeBuildingId || !selectedUpgradeType) return;
     setUpgradeError(null);
     setUpgradeLoading(true);
 
@@ -548,10 +563,17 @@ export default function SettlementsPage() {
     <main className="min-h-screen p-6 max-w-6xl mx-auto">
       <h1 className="text-3xl font-bold mb-2">Settlements</h1>
       <p className="text-ink-300 mb-6">
-        {isSetup
-          ? 'Name your settlements and assign governors during setup.'
-          : 'Manage your settlements and construct new buildings.'}
+        {queueTurnAction
+          ? 'Queue new construction for your Turn Report. Only the GM can upgrade existing buildings during active play.'
+          : isSetup
+            ? 'Name your settlements, assign governors, and manage buildings.'
+            : 'View your settlements and buildings.'}
       </p>
+      {queuedBuilding ? (
+        <p className="mb-4 text-sm text-green-700" role="status">
+          Building draft added. Review and submit it in the <Link className="underline" href={`/game/${gameId}/realm/report`}>Turn Report</Link>.
+        </p>
+      ) : null}
 
       {loadError ? (
         <div className="mb-6 rounded border border-red-700/40 bg-red-50/70 p-3">
@@ -721,7 +743,11 @@ export default function SettlementsPage() {
                   <>
                     <div className="flex items-center justify-between mb-2">
                       <p className="font-heading font-semibold">Buildings</p>
-                      <Button variant="outline" size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={() => openBuildDialog(settlement.id)}>Build</Button>
+                      {canBuild ? (
+                        <Button variant="outline" size="sm" leftIcon={<Plus className="h-4 w-4" />} onClick={() => openBuildDialog(settlement.id)}>
+                          {queueTurnAction ? 'Queue Building' : 'Build'}
+                        </Button>
+                      ) : null}
                     </div>
                     <div className="space-y-1">
                       {settlement.buildings?.map((building) => {
@@ -774,7 +800,7 @@ export default function SettlementsPage() {
                                   >
                                     {cancellingBuildingId === building.id ? 'Cancelling...' : 'Cancel'}
                                   </Button>
-                                ) : hasUpgradeTargets(building.type, building.size) ? (
+                                ) : canUpgrade && hasUpgradeTargets(building.type, building.size) ? (
                                   <Button
                                     variant="outline"
                                     size="sm"
@@ -815,16 +841,18 @@ export default function SettlementsPage() {
         })}
       </div>
 
-      {buildSettlementId ? (
+      {canBuild && buildSettlementId ? (
         <Dialog open onClose={() => {
           setBuildSettlementId(null);
           setShowCreateGosForm(false);
           setNewGosName('');
           setCreateGosError(null);
         }} size="lg">
-          <DialogTitle>Construct Building</DialogTitle>
+          <DialogTitle>{queueTurnAction ? 'Queue Building Construction' : 'Construct Building'}</DialogTitle>
           <DialogDescription>
-            Select a build option, resolve any allotment requirements, and confirm the construction order.
+            {queueTurnAction
+              ? 'Choose a build option and any required allotment. Submit the draft from your Turn Report.'
+              : 'Choose a build option and any required allotment, then confirm the construction order.'}
           </DialogDescription>
           <DialogContent aria-busy={buildingLoading || creatingGos}>
             {buildingLoading && buildingOptions.length === 0 ? (
@@ -920,7 +948,7 @@ export default function SettlementsPage() {
                   <div className="mt-3 space-y-1 rounded p-3 text-sm medieval-border">
                     <p><strong>Category:</strong> {selectedOption.category}</p>
                     <p><strong>Size:</strong> {selectedOption.size}</p>
-                    <p><strong>Cost:</strong> {selectedOption.cost.toLocaleString()}gc</p>
+                    <p><strong>{queueTurnAction ? 'Estimated Cost:' : 'Cost:'}</strong> {selectedOption.cost.toLocaleString()}gc</p>
                     <p><strong>Build Time:</strong> {selectedOption.constructionTurns} turn(s)</p>
                     <p><strong>Uses Slot:</strong> {selectedOption.takesBuildingSlot ? 'Yes' : 'No'}</p>
                     {selectedOption.prerequisites.length > 0 && (
@@ -968,13 +996,13 @@ export default function SettlementsPage() {
               onClick={constructBuilding}
               disabled={!selectedOption?.canBuild || Boolean(requiredAllotmentType && !selectedAllottedGosId) || showCreateGosForm || buildingLoading}
             >
-              {buildingLoading && buildingOptions.length > 0 ? 'Building...' : 'Build'}
+              {buildingLoading ? (queueTurnAction ? 'Queuing...' : 'Building...') : (queueTurnAction ? 'Add to Turn' : 'Build')}
             </Button>
           </DialogFooter>
         </Dialog>
       ) : null}
 
-      {upgradeSettlementId && upgradeBuildingId ? (
+      {canUpgrade && upgradeSettlementId && upgradeBuildingId ? (
         <Dialog
           open
           onClose={() => {

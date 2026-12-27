@@ -3,7 +3,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/db';
 import { games, playerSlots, realms } from '@/db/schema';
 import { resolveSessionFromCookies } from '@/lib/auth';
-import { getGameSetupReadiness } from '@/lib/game-init-state';
+import { getGameSetupReadiness } from '@/server/services/game-init-state';
 import { toGameDto } from '@/lib/dto';
 import type { GameShellDto, GameShellRealmDto } from '@/types/shell';
 

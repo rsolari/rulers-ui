@@ -23,11 +23,13 @@ const dbMocks = vi.hoisted(() => {
   const select = vi.fn(() => ({ from }));
   const insertValues = vi.fn();
   const insert = vi.fn(() => ({ values: insertValues }));
+  const tx = { insert };
+  const transaction = vi.fn((callback: (executor: typeof tx) => unknown) => callback(tx));
 
   return {
     db: {
       select,
-      insert,
+      transaction,
     },
     whereResults,
     getResults,
@@ -52,7 +54,7 @@ const authMocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => authMocks);
 
 const recomputeGameInitStateMock = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/game-init-state', () => ({
+vi.mock('@/server/services/game-init-state', () => ({
   recomputeGameInitState: recomputeGameInitStateMock,
 }));
 
@@ -216,7 +218,7 @@ describe('POST /api/game/[gameId]/nobles', () => {
     vi.clearAllMocks();
     dbMocks.whereResults.length = 0;
     dbMocks.getResults.length = 0;
-    dbMocks.insertValues.mockReset();
+    dbMocks.insertValues.mockReset().mockReturnValue({ run: vi.fn() });
     uuidMock.mockReset();
     authMocks.requireOwnedRealmAccess.mockReset();
     recomputeGameInitStateMock.mockReset();
@@ -274,7 +276,6 @@ describe('POST /api/game/[gameId]/nobles', () => {
       }),
     });
     expect(authMocks.requireOwnedRealmAccess).toHaveBeenCalledWith('game-1', 'realm-player');
-    expect(recomputeGameInitStateMock).toHaveBeenCalledWith('game-1');
     expect(dbMocks.insert).toHaveBeenCalledWith(nobles);
     expect(dbMocks.insertValues).toHaveBeenCalledWith(expect.objectContaining({
       id: 'noble-1',

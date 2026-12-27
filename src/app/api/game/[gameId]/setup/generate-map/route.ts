@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
-import { generateMap } from '@/lib/game-logic/map-generation';
+import { generateMap } from '@/domain/map-generation';
 import { requireGM } from '@/lib/auth';
 
 const generateMapSchema = z.strictObject({
@@ -21,7 +21,7 @@ export async function POST(
     await requireGM(gameId);
 
     const { territories = [] } = await parseJsonBody(request, generateMapSchema);
-    return NextResponse.json(generateMap(territories));
+    return NextResponse.json(generateMap(territories, Math.random));
   } catch (error) {
     return handleApiError(error);
   }

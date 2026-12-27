@@ -18,15 +18,15 @@ import {
   type TerritoryMapData,
 } from '@/lib/maps/territory-map';
 import { getApiErrorMessage, requestJson } from '@/lib/api-client';
-import { RESOURCE_RARITY } from '@/lib/game-logic/constants';
+import { RESOURCE_RARITY } from '@/domain/constants';
 import {
   generateMap,
   generateTerritoryResources,
   type GeneratedResource,
   type TerritoryType,
-} from '@/lib/game-logic/map-generation';
-import { generatePlaceName } from '@/lib/game-logic/place-names';
-import type { GovernmentType, ResourceType, SettlementSize, Tradition } from '@/types/game';
+} from '@/domain/map-generation';
+import { generatePlaceName } from '@/domain/place-names';
+import type { GovernmentType, ResourceType, SettlementSize, Tradition } from '@/domain/types';
 import {
   SETUP_STEPS,
   canNavigateToStep,
@@ -161,7 +161,7 @@ function createGeneratedEntries(
   territories: TerritoryDraft[],
   mapDefinition: SetupMapDefinition | null
 ): GeneratedTerritoryEntry[] {
-  return generateMap(territories).map((entry) => ({
+  return generateMap(territories, Math.random).map((entry) => ({
     territoryIndex: entry.territoryIndex,
     resources: applyDefaultPlacements(
       entry.territoryIndex,
@@ -607,7 +607,7 @@ export default function SetupWizard() {
 
     const nextResources = applyDefaultPlacements(
       territoryIndex,
-      generateTerritoryResources(territory.type),
+      generateTerritoryResources(territory.type, Math.random),
       territoryMap
     );
 
@@ -1197,7 +1197,7 @@ export default function SetupWizard() {
                                     entry.territoryIndex,
                                     resource.id,
                                     'settlementName',
-                                    generatePlaceName()
+                                    generatePlaceName(Math.random)
                                   )}
                                 >
                                   Generate random settlement name

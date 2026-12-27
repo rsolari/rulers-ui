@@ -12,9 +12,9 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { CheckboxChip, CheckboxChipGroup } from '@/components/ui/toggle-pill';
 import { useRole } from '@/hooks/use-role';
-import { TRADITION_DEFS } from '@/lib/game-logic/constants';
+import { TRADITION_DEFS } from '@/domain/constants';
 import { buildGameTerritoryMapData } from '@/lib/maps/territory-map';
-import type { GovernmentType, Tradition } from '@/types/game';
+import type { GovernmentType, Tradition } from '@/domain/types';
 import type { GameSettlementDto, GameTerritoryDto, ResourceSiteDto } from '@/types/api';
 
 const GOVERNMENT_OPTIONS = [

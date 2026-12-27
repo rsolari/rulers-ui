@@ -3,7 +3,7 @@ import { generateNoblePersonality, generateNobleGender, generateNobleAge } from 
 import {
   PERSONALITY_TABLE, RELATIONSHIP_TABLE, BELIEF_TABLE,
   VALUED_OBJECT_TABLE, VALUED_PERSON_TABLE, GREATEST_DESIRE_TABLE,
-} from './game-logic/constants';
+} from '@/domain/constants';
 
 // Mock the dice module so we can control D10 rolls
 vi.mock('@/lib/dice', () => ({

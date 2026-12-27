@@ -13,13 +13,13 @@ import {
   requireRealmOwner,
 } from '@/lib/auth';
 import { sanitizeNobleForRole } from '@/lib/dto';
-import { getAvailableSettlementHexId, getLandHexById } from '@/lib/game-logic/maps';
-import { recomputeGameInitState } from '@/lib/game-init-state';
-import { assertNobleCanHoldExclusiveOffice } from '@/lib/game-logic/nobles';
-import { BUILDING_DEFS } from '@/lib/game-logic/constants';
+import { getAvailableSettlementHexId, getLandHexById } from '@/server/services/maps';
+import { recomputeGameInitState } from '@/server/services/game-init-state';
+import { assertNobleCanHoldExclusiveOffice } from '@/server/services/nobles';
+import { BUILDING_DEFS } from '@/domain/constants';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { entityIdSchema, settlementSizeSchema } from '@/lib/world-input-schemas';
-import type { SettlementKind } from '@/types/game';
+import type { SettlementKind } from '@/domain/types';
 
 const settlementKindSchema = z.enum(['settlement', 'watchtower', 'fort', 'castle']);
 const settlementNameSchema = z.string().trim().min(1, 'Settlement name is required');
@@ -335,9 +335,10 @@ export async function POST(
       size: kind === 'settlement' ? size : 'Village' as const,
       governingNobleId,
     };
-    await db.insert(settlements).values(created);
-
-    await recomputeGameInitState(gameId);
+    db.transaction((tx) => {
+      tx.insert(settlements).values(created).run();
+      recomputeGameInitState(gameId, tx);
+    });
 
     return NextResponse.json(created);
   } catch (error) {
@@ -502,9 +503,8 @@ export async function PATCH(
           .where(eq(siegeUnits.garrisonSettlementId, settlementId))
           .run();
       }
+      recomputeGameInitState(gameId, tx);
     });
-
-    await recomputeGameInitState(gameId);
 
     return NextResponse.json({ updated: true });
   } catch (error) {
@@ -547,6 +547,7 @@ export async function DELETE(
       tx.delete(troops).where(eq(troops.garrisonSettlementId, settlementId)).run();
       tx.delete(siegeUnits).where(eq(siegeUnits.garrisonSettlementId, settlementId)).run();
       tx.delete(settlements).where(eq(settlements.id, settlementId)).run();
+      recomputeGameInitState(gameId, tx);
 
       return true;
     });

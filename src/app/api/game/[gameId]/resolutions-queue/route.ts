@@ -3,9 +3,9 @@ import { db } from '@/db';
 import { games } from '@/db/schema';
 import { requireGM } from '@/lib/auth';
 import { apiErrorResponse } from '@/lib/api-errors';
-import { getOpenResolutionsForGame } from '@/lib/turn-event-service';
+import { getOpenResolutionsForGame } from '@/server/services/turn-event-service';
 import { eq } from 'drizzle-orm';
-import type { Season } from '@/types/game';
+import type { Season } from '@/domain/types';
 
 export async function GET(
   _request: Request,

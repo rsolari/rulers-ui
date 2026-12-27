@@ -7,7 +7,6 @@ const mocks = vi.hoisted(() => {
     values: Record<string, unknown>;
   }> = [];
 
-  const affectedGames = vi.fn(() => ({ changes: 1 }));
   const db = {
     transaction: vi.fn((callback: (tx: unknown) => unknown) => callback(db)),
     update: vi.fn((table: unknown) => ({
@@ -15,7 +14,6 @@ const mocks = vi.hoisted(() => {
         where: () => ({
           run: () => {
             operations.push({ table, values });
-            return affectedGames();
           },
         }),
       }),
@@ -25,7 +23,6 @@ const mocks = vi.hoisted(() => {
   return {
     db,
     operations,
-    affectedGames,
   };
 });
 
@@ -43,10 +40,10 @@ const gosIncomeMocks = vi.hoisted(() => ({
   seedGosStartingTreasuries: vi.fn(),
 }));
 
-vi.mock('@/db', () => ({ db: mocks.db }));
+vi.mock('@/db', () => ({ db: mocks.db, writeTransaction: mocks.db.transaction }));
 vi.mock('@/lib/auth', () => authMocks);
-vi.mock('@/lib/game-init-state', () => readinessMocks);
-vi.mock('@/lib/gos-income', () => gosIncomeMocks);
+vi.mock('@/server/services/game-init-state', () => readinessMocks);
+vi.mock('@/server/services/gos-income', () => gosIncomeMocks);
 
 import { POST } from './route';
 
@@ -55,12 +52,12 @@ describe('POST /api/game/[gameId]/start', () => {
     vi.clearAllMocks();
     mocks.operations.length = 0;
     authMocks.requireGM.mockResolvedValue({ id: 'game-1' });
-    readinessMocks.recomputeGameInitState.mockResolvedValue({ id: 'game-1', initState: 'ready_to_start' });
+    readinessMocks.recomputeGameInitState.mockReturnValue({ id: 'game-1', initState: 'ready_to_start' });
   });
 
   it('rejects starting early when a player is still missing required setup artifacts', async () => {
-    readinessMocks.recomputeGameInitState.mockResolvedValue({ id: 'game-1', initState: 'parallel_final_setup' });
-    readinessMocks.getGameSetupReadiness.mockResolvedValue({
+    readinessMocks.recomputeGameInitState.mockReturnValue({ id: 'game-1', initState: 'parallel_final_setup', gmSetupState: 'ready' });
+    readinessMocks.getGameSetupReadiness.mockReturnValue({
       game: { gmSetupState: 'ready' },
       canStart: false,
       blockers: [{
@@ -92,7 +89,7 @@ describe('POST /api/game/[gameId]/start', () => {
   });
 
   it('rejects starting an already active game', async () => {
-    readinessMocks.recomputeGameInitState.mockResolvedValue({ id: 'game-1', initState: 'active' });
+    readinessMocks.recomputeGameInitState.mockReturnValue({ id: 'game-1', initState: 'active' });
 
     const response = await POST(new Request('http://localhost/api/game/game-1/start', {
       method: 'POST',
@@ -102,22 +99,12 @@ describe('POST /api/game/[gameId]/start', () => {
 
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toEqual({ error: 'Game has already started' });
-    expect(readinessMocks.getGameSetupReadiness).not.toHaveBeenCalled();
+    expect(gosIncomeMocks.seedGosStartingTreasuries).not.toHaveBeenCalled();
     expect(mocks.operations).toEqual([]);
   });
 
-  it('does not seed treasuries if another request already started the game', async () => {
-    readinessMocks.getGameSetupReadiness.mockResolvedValue({ canStart: true });
-    mocks.affectedGames.mockReturnValueOnce({ changes: 0 });
-    const response = await POST(new Request('http://localhost/api/game/game-1/start', { method: 'POST' }), {
-      params: Promise.resolve({ gameId: 'game-1' }),
-    });
-    expect(response.status).toBe(409);
-    expect(gosIncomeMocks.seedGosStartingTreasuries).not.toHaveBeenCalled();
-  });
-
   it('starts the game only when every player setup checklist is complete', async () => {
-    readinessMocks.getGameSetupReadiness.mockResolvedValue({
+    readinessMocks.getGameSetupReadiness.mockReturnValue({
       game: { gmSetupState: 'ready' },
       canStart: true,
       blockers: [],

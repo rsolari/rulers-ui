@@ -7,9 +7,9 @@ import { buildings, gosRealmAffiliations, gosRealmMemberships, guildsOrdersSocie
 import { AuthError, requireGameParticipant, requireGM, requireOwnedRealmAccess, requireRealmOwner } from '@/lib/auth';
 import { ValidationError } from '@/lib/api-errors';
 import { resourceTypeSchema } from '@/lib/world-input-schemas';
-import { recomputeGameInitState } from '@/lib/game-init-state';
+import { recomputeGameInitState } from '@/server/services/game-init-state';
 import { parseJson } from '@/lib/json';
-import { assertNobleCanHoldExclusiveOffice } from '@/lib/game-logic/nobles';
+import { assertNobleCanHoldExclusiveOffice } from '@/server/services/nobles';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 
 const gosTypeSchema = z.enum(['Guild', 'Order', 'Society']);
@@ -243,9 +243,8 @@ export async function POST(
           affiliationRealmIds.map((realmId) => ({ gosId: id, realmId })),
         ).run();
       }
+      recomputeGameInitState(gameId, tx);
     });
-
-    await recomputeGameInitState(gameId);
 
     return NextResponse.json({
       id,
@@ -333,10 +332,9 @@ export async function PATCH(
             affiliationRealmIds.map((realmId) => ({ gosId: gos.id, realmId })),
           ).run();
         }
+        recomputeGameInitState(gameId, tx);
       }
     });
-
-    if (affiliationRealmIds) await recomputeGameInitState(gameId);
 
     return NextResponse.json({ updated: true });
   } catch (error) {

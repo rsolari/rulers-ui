@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { gmTurnActionPatchSchema, playerTurnActionPatchSchema } from '@/lib/turn-action-input';
 import { TurnActionCard } from './turn-action-card';
-import type { TurnActionRecord } from '@/types/game';
+import type { TurnActionRecord } from '@/types/turn';
 
 function createAction(overrides: Partial<TurnActionRecord> = {}): TurnActionRecord {
   const base: TurnActionRecord = {

@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const authMocks = vi.hoisted(() => ({
+  AuthError: class AuthError extends Error {
+    constructor(message: string, public status = 403) { super(message); }
+  },
   requireOwnedRealmAccess: vi.fn(),
   isAuthError: vi.fn((error: unknown) => (
     typeof error === 'object' &&
@@ -22,9 +25,14 @@ const dbMocks = vi.hoisted(() => {
   const innerJoin = vi.fn(() => ({ where }));
   const from = vi.fn(() => ({ where, innerJoin }));
   const select = vi.fn(() => ({ from }));
+  const getGame = vi.fn();
+  const tx = { select: () => ({ from: () => ({ where: () => ({ get: getGame }) }) }) };
+  const transaction = (run: (executor: typeof tx) => unknown) => run(tx);
 
   return {
-    db: { select },
+    db: { select, transaction },
+    getGame,
+    tx,
     get,
     where,
     innerJoin,
@@ -34,7 +42,8 @@ const dbMocks = vi.hoisted(() => {
 });
 
 vi.mock('@/lib/auth', () => authMocks);
-vi.mock('@/lib/rules-action-service', () => actionMocks);
+vi.mock('@/server/services/rules-buildings', () => actionMocks);
+vi.mock('@/server/services/rules-context', () => actionMocks);
 vi.mock('@/db', () => ({
   db: dbMocks.db,
 }));
@@ -103,7 +112,12 @@ describe('settlement building upgrade route', () => {
     });
   });
 
-  it('charges treasury for player-owned building upgrades', async () => {
+  it.each([
+    { role: 'player', initState: 'parallel_final_setup' },
+    { role: 'gm', initState: 'active' },
+  ])('charges treasury for upgrades by $role during $initState', async ({ role, initState }) => {
+    authMocks.requireOwnedRealmAccess.mockResolvedValue({ realmId: 'realm-1', session: { role } });
+    dbMocks.getGame.mockReturnValue({ initState });
     dbMocks.get
       .mockResolvedValueOnce({
         id: 'settlement-1',
@@ -113,7 +127,7 @@ describe('settlement building upgrade route', () => {
         id: 'building-1',
       });
 
-    actionMocks.upgradeBuilding.mockResolvedValue({
+    actionMocks.upgradeBuilding.mockReturnValue({
       row: {
         id: 'building-1',
         type: 'Cathedral',
@@ -144,8 +158,25 @@ describe('settlement building upgrade route', () => {
       buildingId: 'building-1',
       targetType: 'Cathedral',
     }, {
+      database: dbMocks.tx,
       chargeTreasury: true,
     });
+  });
+
+  it('rejects upgrades by active players without presenting them as a turn action', async () => {
+    dbMocks.getGame.mockReturnValue({ initState: 'active' });
+    dbMocks.get
+      .mockResolvedValueOnce({ id: 'settlement-1', realmId: 'realm-1' })
+      .mockResolvedValueOnce({ id: 'building-1' });
+
+    const response = await POST(new Request('http://localhost/api/game/game-1/settlements/settlement-1/buildings/building-1/upgrade', {
+      method: 'POST',
+      body: JSON.stringify({ targetType: 'Cathedral' }),
+    }), { params: Promise.resolve({ gameId: 'game-1', settlementId: 'settlement-1', buildingId: 'building-1' }) });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: 'Only the GM may upgrade buildings during active play' });
+    expect(actionMocks.upgradeBuilding).not.toHaveBeenCalled();
   });
 
   it('returns 400 when targetType is missing or malformed JSON is sent', async () => {

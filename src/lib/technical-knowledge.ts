@@ -1,4 +1,4 @@
-import type { TechnicalKnowledgeKey } from '@/types/game';
+import type { TechnicalKnowledgeKey } from '@/domain/types';
 
 export function formatTechnicalKnowledgeLabel(value: string) {
   return value.replace(/([a-z])([A-Z])/g, '$1 $2');

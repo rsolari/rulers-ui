@@ -1,4 +1,4 @@
-import type { GameInitState } from '@/types/game';
+import type { GameInitState } from '@/domain/types';
 import type { GameShellRole } from '@/types/shell';
 
 export interface ShellNavItem {

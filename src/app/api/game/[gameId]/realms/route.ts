@@ -8,11 +8,11 @@ import {
   isGameGM,
   requireGM,
   requireGameParticipant,
-  requireInitState,
+  requireInitStateIn,
   requireRealmOwner,
 } from '@/lib/auth';
 import { toRealmDto } from '@/lib/dto';
-import { getEconomyOverview } from '@/lib/economy-service';
+import { getEconomyOverview } from '@/server/services/economy-service';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { sanitizeTechnicalKnowledge } from '@/lib/technical-knowledge';
 
@@ -169,60 +169,60 @@ export async function PATCH(
     await requireRealmOwner(gameId, body.realmId);
     const isGM = await isGameGM(gameId);
 
-    if (!isGM) {
-      await requireInitState(gameId, 'parallel_final_setup', 'ready_to_start');
-    }
+    return db.transaction((tx) => {
+      if (!isGM) {
+        requireInitStateIn(tx, gameId, 'parallel_final_setup', 'ready_to_start');
+      }
 
-    const allowedFields = isGM
-      ? [
-        'name',
-        'governmentType',
-        'traditions',
-        'treasury',
-        'taxType',
-        'levyExpiresYear',
-        'levyExpiresSeason',
-        'foodBalance',
-        'consecutiveFoodShortageSeasons',
-        'consecutiveFoodRecoverySeasons',
-        'technicalKnowledge',
-      ]
-      : ['name', 'governmentType', 'traditions'];
+      const allowedFields = isGM
+        ? [
+          'name',
+          'governmentType',
+          'traditions',
+          'treasury',
+          'taxType',
+          'levyExpiresYear',
+          'levyExpiresSeason',
+          'foodBalance',
+          'consecutiveFoodShortageSeasons',
+          'consecutiveFoodRecoverySeasons',
+          'technicalKnowledge',
+        ]
+        : ['name', 'governmentType', 'traditions'];
 
-    const disallowedKeys = Object.keys(body).filter((key) => key !== 'realmId' && !allowedFields.includes(key));
-    if (disallowedKeys.length > 0) {
-      return NextResponse.json({ error: `Forbidden fields: ${disallowedKeys.join(', ')}` }, { status: 403 });
-    }
+      const disallowedKeys = Object.keys(body).filter((key) => key !== 'realmId' && !allowedFields.includes(key));
+      if (disallowedKeys.length > 0) {
+        return NextResponse.json({ error: `Forbidden fields: ${disallowedKeys.join(', ')}` }, { status: 403 });
+      }
 
-    const updates: Partial<typeof realms.$inferInsert> = {};
-    if (body.name !== undefined) updates.name = body.name;
-    if (body.governmentType !== undefined) updates.governmentType = body.governmentType;
-    if (body.traditions !== undefined) updates.traditions = body.traditions;
-    if (isGM && body.treasury !== undefined) updates.treasury = body.treasury;
-    if (isGM && body.taxType !== undefined) updates.taxType = body.taxType;
-    if (isGM && body.levyExpiresYear !== undefined) updates.levyExpiresYear = body.levyExpiresYear;
-    if (isGM && body.levyExpiresSeason !== undefined) updates.levyExpiresSeason = body.levyExpiresSeason;
-    if (isGM && body.foodBalance !== undefined) updates.foodBalance = body.foodBalance;
-    if (isGM && body.consecutiveFoodShortageSeasons !== undefined) {
-      updates.consecutiveFoodShortageSeasons = body.consecutiveFoodShortageSeasons;
-    }
-    if (isGM && body.consecutiveFoodRecoverySeasons !== undefined) {
-      updates.consecutiveFoodRecoverySeasons = body.consecutiveFoodRecoverySeasons;
-    }
-    if (isGM && body.technicalKnowledge !== undefined) {
-      updates.technicalKnowledge = sanitizeTechnicalKnowledge(body.technicalKnowledge);
-    }
+      const updates: Partial<typeof realms.$inferInsert> = {};
+      if (body.name !== undefined) updates.name = body.name;
+      if (body.governmentType !== undefined) updates.governmentType = body.governmentType;
+      if (body.traditions !== undefined) updates.traditions = body.traditions;
+      if (isGM && body.treasury !== undefined) updates.treasury = body.treasury;
+      if (isGM && body.taxType !== undefined) updates.taxType = body.taxType;
+      if (isGM && body.levyExpiresYear !== undefined) updates.levyExpiresYear = body.levyExpiresYear;
+      if (isGM && body.levyExpiresSeason !== undefined) updates.levyExpiresSeason = body.levyExpiresSeason;
+      if (isGM && body.foodBalance !== undefined) updates.foodBalance = body.foodBalance;
+      if (isGM && body.consecutiveFoodShortageSeasons !== undefined) {
+        updates.consecutiveFoodShortageSeasons = body.consecutiveFoodShortageSeasons;
+      }
+      if (isGM && body.consecutiveFoodRecoverySeasons !== undefined) {
+        updates.consecutiveFoodRecoverySeasons = body.consecutiveFoodRecoverySeasons;
+      }
+      if (isGM && body.technicalKnowledge !== undefined) {
+        updates.technicalKnowledge = sanitizeTechnicalKnowledge(body.technicalKnowledge);
+      }
 
-    if (Object.keys(updates).length > 0) {
-      await db.update(realms)
-        .set(updates)
-        .where(and(
-          eq(realms.id, body.realmId),
-          eq(realms.gameId, gameId),
-        ));
-    }
+      if (Object.keys(updates).length > 0) {
+        tx.update(realms)
+          .set(updates)
+          .where(and(eq(realms.id, body.realmId), eq(realms.gameId, gameId)))
+          .run();
+      }
 
-    return NextResponse.json({ updated: true });
+      return NextResponse.json({ updated: true });
+    });
   } catch (error) {
     return handleApiError(error);
   }

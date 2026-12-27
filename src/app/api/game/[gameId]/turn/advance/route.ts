@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { advanceGameTurn } from '@/lib/economy-service';
+import { advanceGameTurn, EconomyResolutionError } from '@/server/services/economy-service';
 import { AuthError, requireGM } from '@/lib/auth';
 import { createRouteHandler } from '@/lib/route-handler';
 import { turnSeasonSchema } from '@/lib/turn-action-input';
@@ -19,6 +19,9 @@ export const POST = createRouteHandler<{ gameId: string }>(async (request, { par
   await requireGM(gameId);
   const { expectedYear, expectedSeason, idempotencyKey } = await parseOptionalTurnBody(request, advanceTurnSchema);
   const headerKey = idempotencyHeaderSchema.nullable().parse(request.headers.get('Idempotency-Key'));
+  if (idempotencyKey && headerKey && idempotencyKey !== headerKey) {
+    throw new EconomyResolutionError('Idempotency keys in the body and header must match.', 400, 'idempotency_key_mismatch');
+  }
   const result = advanceGameTurn(gameId, { expectedYear, expectedSeason, idempotencyKey: idempotencyKey ?? headerKey });
   if (!result) throw new AuthError('Game not found', 404);
   return NextResponse.json(result);

@@ -22,14 +22,14 @@ import { CheckboxChip, CheckboxChipGroup } from '@/components/ui/toggle-pill';
 import { TechnicalKnowledgeBadges } from '@/components/technical-knowledge/technical-knowledge-badges';
 import { useRole } from '@/hooks/use-role';
 import { ApiClientError, getApiErrorMessage, requestJson } from '@/lib/api-client';
-import { TRADITION_DEFS } from '@/lib/game-logic/constants';
+import { TRADITION_DEFS } from '@/domain/constants';
 import { buildGameTerritoryMapData } from '@/lib/maps/territory-map';
-import type { EconomyProjectionDto } from '@/lib/economy-dto';
+import type { EconomyProjectionDto } from '@/types/economy';
 import { TurmoilSummaryCard } from '@/components/turmoil/turmoil-summary-card';
 import { PlayerTurnReportPanel } from '@/components/turn-actions/player-turn-report-panel';
 import { GAME_STATUS_LABELS } from '@/lib/game-status-labels';
-import type { GovernmentType, PlayerSetupState, TaxType, Tradition } from '@/types/game';
-import type { PlayerSetupChecklist } from '@/lib/game-init-state';
+import type { GovernmentType, PlayerSetupState, TaxType, Tradition } from '@/domain/types';
+import type { PlayerSetupChecklist } from '@/server/services/game-init-state';
 import type {
   GameDto,
   GameSettlementDto,
@@ -319,7 +319,6 @@ export default function RealmDashboard() {
         subtitle={game.name}
         status={
           <>
-            <StatusPill tone="active">{game.turnPhase}</StatusPill>
             <StatusPill tone="neutral">Year {game.currentYear}, {game.currentSeason}</StatusPill>
             <StatusPill tone="muted">{GAME_STATUS_LABELS[game.initState]}</StatusPill>
           </>

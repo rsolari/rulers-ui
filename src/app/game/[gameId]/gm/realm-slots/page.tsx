@@ -12,8 +12,8 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { useRole } from '@/hooks/use-role';
 import { buildGameTerritoryMapData } from '@/lib/maps/territory-map';
-import { RESOURCE_RARITY } from '@/lib/game-logic/constants';
-import type { ResourceRarity, ResourceType, SettlementSize } from '@/types/game';
+import { RESOURCE_RARITY } from '@/domain/constants';
+import type { ResourceRarity, ResourceType, SettlementSize } from '@/domain/types';
 import type { GameSettlementDto, GameTerritoryDto, PlayerSlotDto, ResourceSiteDto } from '@/types/api';
 
 const RESOURCE_OPTIONS = [

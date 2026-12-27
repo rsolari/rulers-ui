@@ -17,7 +17,7 @@ import {
 } from '@/lib/rules-action-service';
 import type { BuildingSize, BuildingType } from '@/types/game';
 
-const upgradeBuildingSchema = z.object({
+const upgradeBuildingSchema = z.strictObject({
   targetType: z.string().min(1),
 });
 
@@ -120,6 +120,9 @@ export async function GET(
       return NextResponse.json({ error: 'Building not found' }, { status: 404 });
     }
 
+    if (!settlement.realmId) {
+      return NextResponse.json({ error: 'Settlement is not attached to a realm' }, { status: 409 });
+    }
     const { realmId } = await requireOwnedRealmAccess(gameId, settlement.realmId);
 
     return NextResponse.json({
@@ -167,6 +170,9 @@ export async function POST(
       return NextResponse.json({ error: 'Building not found' }, { status: 404 });
     }
 
+    if (!settlement.realmId) {
+      return NextResponse.json({ error: 'Settlement is not attached to a realm' }, { status: 409 });
+    }
     await requireOwnedRealmAccess(gameId, settlement.realmId);
 
     const { targetType } = await parseJsonBody(request, upgradeBuildingSchema);

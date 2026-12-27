@@ -1,19 +1,19 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db, writeTransaction } from '@/db';
-import { territories, settlements, troops, siegeUnits } from '@/db/schema';
+import { realms, territories, settlements, troops, siegeUnits } from '@/db/schema';
 import { eq, and, inArray, sql } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { requireGM, requireGameParticipant } from '@/lib/auth';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 
-const createTerritorySchema = z.object({
+const createTerritorySchema = z.strictObject({
   name: z.string().trim().min(1, 'name is required'),
   realmId: z.string().min(1).nullable().optional(),
   description: z.string().nullable().optional(),
 });
 
-const patchTerritorySchema = z.object({
+const patchTerritorySchema = z.strictObject({
   territoryId: z.string().min(1, 'territoryId required'),
   realmId: z.string().min(1).nullable().optional(),
   name: z.string().trim().min(1, 'name must not be empty').optional(),
@@ -47,16 +47,25 @@ export async function POST(
     await requireGM(gameId);
     const body = await parseJsonBody(request, createTerritorySchema);
 
-    const id = uuid();
-    await db.insert(territories).values({
-      id,
-      gameId,
-      name: body.name,
-      realmId: body.realmId ?? null,
-      description: body.description ?? null,
+    const created = writeTransaction((tx) => {
+      if (body.realmId && !tx.select({ id: realms.id }).from(realms)
+        .where(and(eq(realms.id, body.realmId), eq(realms.gameId, gameId))).get()) {
+        return null;
+      }
+
+      const id = uuid();
+      tx.insert(territories).values({
+        id,
+        gameId,
+        name: body.name,
+        realmId: body.realmId ?? null,
+        description: body.description ?? null,
+      }).run();
+      return { id, name: body.name, realmId: body.realmId, description: body.description };
     });
 
-    return NextResponse.json({ id, ...body });
+    if (!created) return NextResponse.json({ error: 'Realm not found' }, { status: 404 });
+    return NextResponse.json(created);
   } catch (error) {
     return handleApiError(error);
   }
@@ -71,7 +80,7 @@ export async function PATCH(
     await requireGM(gameId);
     const body = await parseJsonBody(request, patchTerritorySchema);
 
-    const updates: Record<string, unknown> = {};
+    const updates: Partial<typeof territories.$inferInsert> = {};
     if (body.realmId !== undefined) updates.realmId = body.realmId;
     if (body.name !== undefined) updates.name = body.name;
     if (body.description !== undefined) updates.description = body.description;
@@ -80,7 +89,7 @@ export async function PATCH(
     if (body.hasRiverAccess !== undefined) updates.hasRiverAccess = body.hasRiverAccess;
     if (body.hasSeaAccess !== undefined) updates.hasSeaAccess = body.hasSeaAccess;
 
-    const updated = writeTransaction((tx) => {
+    const errorMessage = writeTransaction((tx) => {
       const territory = tx.select({ id: territories.id })
         .from(territories)
         .where(and(
@@ -89,8 +98,10 @@ export async function PATCH(
         ))
         .get();
 
-      if (!territory) {
-        return false;
+      if (!territory) return 'Territory not found';
+      if (body.realmId && !tx.select({ id: realms.id }).from(realms)
+        .where(and(eq(realms.id, body.realmId), eq(realms.gameId, gameId))).get()) {
+        return 'Realm not found';
       }
 
       if (Object.keys(updates).length > 0) {
@@ -126,11 +137,11 @@ export async function PATCH(
         }
       }
 
-      return true;
+      return null;
     });
 
-    if (!updated) {
-      return NextResponse.json({ error: 'Territory not found' }, { status: 404 });
+    if (errorMessage) {
+      return NextResponse.json({ error: errorMessage }, { status: 404 });
     }
 
     return NextResponse.json({ updated: true });

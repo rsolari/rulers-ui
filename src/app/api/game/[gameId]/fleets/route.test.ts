@@ -38,7 +38,6 @@ const authMocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => authMocks);
 
 const mapMocks = vi.hoisted(() => ({
-  getWaterHexById: vi.fn(),
   getDefaultFleetHexId: vi.fn(),
 }));
 
@@ -68,7 +67,6 @@ describe('/api/game/[gameId]/fleets', () => {
     dbMocks.insertValues.mockReset();
     uuidMock.mockReset();
     authMocks.requireOwnedRealmAccess.mockReset();
-    mapMocks.getWaterHexById.mockReset();
     mapMocks.getDefaultFleetHexId.mockReset();
     ruleActionMocks.prepareRealmShipConstruction.mockReset();
     recomputeGameInitStateMock.mockReset();
@@ -96,11 +94,7 @@ describe('/api/game/[gameId]/fleets', () => {
       .mockResolvedValueOnce([
         { id: 'settlement-1' },
       ]);
-    const where = vi.fn()
-      .mockReturnValueOnce({ all: dbAll })
-      .mockReturnValueOnce({ all: dbAll })
-      .mockReturnValueOnce({ all: dbAll })
-      .mockReturnValueOnce({ all: dbAll });
+    const where = vi.fn(() => ({ all: dbAll, get: dbMocks.dbGet }));
     const from = vi.fn(() => ({ where }));
 
     dbMocks.db.select.mockReturnValue({ from });
@@ -175,7 +169,6 @@ describe('/api/game/[gameId]/fleets', () => {
       realmId: 'realm-player',
       session: { gameId: 'game-1', role: 'player', realmId: 'realm-player' },
     });
-    mapMocks.getWaterHexById.mockResolvedValue(null);
     mapMocks.getDefaultFleetHexId.mockResolvedValue('hex-coast');
     dbMocks.dbGet.mockResolvedValue({
       id: 'territory-1',
@@ -234,7 +227,6 @@ describe('/api/game/[gameId]/fleets', () => {
       realmId: 'realm-player',
       session: { gameId: 'game-1', role: 'player', realmId: 'realm-player' },
     });
-    mapMocks.getWaterHexById.mockResolvedValue(null);
     mapMocks.getDefaultFleetHexId.mockResolvedValue('hex-coast');
     dbMocks.dbGet.mockResolvedValue({
       id: 'territory-1',
@@ -278,7 +270,7 @@ describe('/api/game/[gameId]/fleets', () => {
     });
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: 'Fleet name is required' });
+    await expect(response.json()).resolves.toMatchObject({ error: 'Fleet name is required', code: 'validation_error' });
     expect(authMocks.requireOwnedRealmAccess).not.toHaveBeenCalled();
     expect(dbMocks.insertValues).not.toHaveBeenCalled();
   });
@@ -289,7 +281,6 @@ describe('/api/game/[gameId]/fleets', () => {
       realmId: 'realm-player',
       session: { gameId: 'game-1', role: 'player', realmId: 'realm-player' },
     });
-    mapMocks.getWaterHexById.mockResolvedValue(null);
     mapMocks.getDefaultFleetHexId.mockResolvedValue(null);
     dbMocks.dbGet.mockResolvedValue({
       id: 'territory-1',

@@ -1107,7 +1107,11 @@ export function createEconomyService(database: DB = defaultDb) {
     }
 
     const snapshotIds = snapshots.map((snapshot) => snapshot.id);
-    const entries = database.select().from(economicEntries).where(inArray(economicEntries.snapshotId, snapshotIds)).all();
+    const entries = database.select().from(economicEntries).where(and(
+      eq(economicEntries.gameId, gameId),
+      eq(economicEntries.realmId, realmId),
+      inArray(economicEntries.snapshotId, snapshotIds),
+    )).all();
     const entriesBySnapshot = new Map<string, Array<typeof economicEntries.$inferSelect>>();
     for (const entry of entries) {
       const snapshotEntries = entriesBySnapshot.get(entry.snapshotId) ?? [];

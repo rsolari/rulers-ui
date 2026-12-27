@@ -6,11 +6,7 @@ import { useRole } from '@/hooks/use-role';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
-
-interface RealmOption {
-  id: string;
-  name: string;
-}
+import { readErrorMessage } from '@/lib/http';
 
 export default function GameRedirect() {
   const router = useRouter();
@@ -21,7 +17,6 @@ export default function GameRedirect() {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [joining, setJoining] = useState(false);
-  const [realmChoices, setRealmChoices] = useState<RealmOption[] | null>(null);
 
   useEffect(() => {
     if (loading) {
@@ -61,35 +56,10 @@ export default function GameRedirect() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: code.toUpperCase() }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-
-      if (data.needsRealmSelection) {
-        setRealmChoices(data.realms);
-      } else {
-        refresh();
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to join game');
-    } finally {
-      setJoining(false);
-    }
-  }
-
-  async function handleSelectRealm(selectedRealmId: string) {
-    setJoining(true);
-    setError('');
-    try {
-      const res = await fetch(`/api/game/${gameId}/join`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: code.toUpperCase(), realmId: selectedRealmId }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
+      if (!res.ok) throw new Error(await readErrorMessage(res, 'Failed to join game'));
       refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to select realm');
+      setError(e instanceof Error ? e.message : 'Failed to join game');
     } finally {
       setJoining(false);
     }
@@ -104,34 +74,6 @@ export default function GameRedirect() {
     );
   }
 
-  if (realmChoices) {
-    return (
-      <main className="min-h-screen flex items-center justify-center p-4">
-        <Card className="w-full max-w-md">
-          <CardHeader>
-            <CardTitle>Choose Your Realm</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="flex flex-col gap-3">
-              {realmChoices.map((realm) => (
-                <Button
-                  key={realm.id}
-                  variant="outline"
-                  onClick={() => handleSelectRealm(realm.id)}
-                  disabled={joining}
-                  className="w-full"
-                >
-                  {realm.name}
-                </Button>
-              ))}
-              {error && <p className="text-red-500 text-sm">{error}</p>}
-            </div>
-          </CardContent>
-        </Card>
-      </main>
-    );
-  }
-
   return (
     <main className="min-h-screen flex items-center justify-center p-4">
       <Card className="w-full max-w-md">
@@ -142,11 +84,11 @@ export default function GameRedirect() {
           <div className="flex flex-col gap-4">
             <Input
               label="Game Code"
-              placeholder="Enter your 6-character code"
+              placeholder="Enter your invite code"
               value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase())}
               onKeyDown={(e) => e.key === 'Enter' && handleJoin()}
-              maxLength={6}
+              maxLength={12}
               className="text-center text-2xl tracking-[0.3em] font-heading"
             />
             {error && <p className="text-red-500 text-sm">{error}</p>}

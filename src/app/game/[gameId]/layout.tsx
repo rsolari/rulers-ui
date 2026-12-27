@@ -10,17 +10,9 @@ export default function GameLayout({ children }: { children: React.ReactNode }) 
   const gameId = params.gameId as string;
   const suppressShell = pathname === `/game/${gameId}`;
 
-  if (suppressShell) {
-    return (
-      <RulesHelpProvider surfaceId="game-rules-help">
-        {children}
-      </RulesHelpProvider>
-    );
-  }
-
   return (
     <RulesHelpProvider surfaceId="game-rules-help">
-      <GameAppShell gameId={gameId}>{children}</GameAppShell>
+      {suppressShell ? children : <GameAppShell key={gameId} gameId={gameId}>{children}</GameAppShell>}
     </RulesHelpProvider>
   );
 }

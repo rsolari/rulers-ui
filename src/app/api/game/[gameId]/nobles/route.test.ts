@@ -18,7 +18,7 @@ const dbMocks = vi.hoisted(() => {
 
     return chain;
   });
-  const innerJoin = vi.fn(() => ({ where }));
+  const innerJoin = vi.fn(() => ({ where, innerJoin }));
   const from = vi.fn(() => ({ where, innerJoin }));
   const select = vi.fn(() => ({ from }));
   const insertValues = vi.fn();

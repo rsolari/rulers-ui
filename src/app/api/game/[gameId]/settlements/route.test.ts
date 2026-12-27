@@ -28,7 +28,7 @@ vi.mock('@/lib/auth', () => {
 
   return {
     AuthError,
-    getGmCode: vi.fn(),
+    isGameGM: vi.fn(),
     isAuthError: (error: unknown) => error instanceof AuthError,
     requireGM: vi.fn(),
     requireGameParticipant: authMocks.requireGameParticipant,

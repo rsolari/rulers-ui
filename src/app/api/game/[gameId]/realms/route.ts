@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/db';
-import { games, realms, settlements } from '@/db/schema';
+import { realms, settlements } from '@/db/schema';
 import { and, eq, inArray } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import {
-  getGmCode,
+  isGameGM,
   requireGM,
   requireGameParticipant,
   requireInitState,
@@ -54,7 +54,7 @@ const traditionSchema = z.enum([
 const taxTypeSchema = z.enum(['Tribute', 'Levy']);
 const seasonSchema = z.enum(['Spring', 'Summer', 'Autumn', 'Winter']);
 
-const createRealmSchema = z.object({
+const createRealmSchema = z.strictObject({
   name: z.string().trim().min(1, 'name is required'),
   governmentType: governmentTypeSchema,
   traditions: z.array(traditionSchema).optional().default([]),
@@ -70,7 +70,7 @@ const createRealmSchema = z.object({
   color: z.string().trim().min(1).nullable().optional(),
 });
 
-const patchRealmSchema = z.object({
+const patchRealmSchema = z.strictObject({
   realmId: z.string().min(1, 'realmId required'),
   name: z.string().trim().min(1, 'name must not be empty').optional(),
   governmentType: governmentTypeSchema.optional(),
@@ -83,7 +83,7 @@ const patchRealmSchema = z.object({
   consecutiveFoodShortageSeasons: z.number().int().optional(),
   consecutiveFoodRecoverySeasons: z.number().int().optional(),
   technicalKnowledge: z.array(z.string()).optional(),
-}).passthrough();
+});
 
 export async function GET(
   _request: Request,
@@ -167,9 +167,7 @@ export async function PATCH(
     const body = await parseJsonBody(request, patchRealmSchema);
 
     await requireRealmOwner(gameId, body.realmId);
-    const game = await db.select().from(games).where(eq(games.id, gameId)).get();
-    const gmCode = await getGmCode();
-    const isGM = Boolean(game && gmCode && gmCode === game.gmCode);
+    const isGM = await isGameGM(gameId);
 
     if (!isGM) {
       await requireInitState(gameId, 'parallel_final_setup', 'ready_to_start');
@@ -196,7 +194,7 @@ export async function PATCH(
       return NextResponse.json({ error: `Forbidden fields: ${disallowedKeys.join(', ')}` }, { status: 403 });
     }
 
-    const updates: Record<string, unknown> = {};
+    const updates: Partial<typeof realms.$inferInsert> = {};
     if (body.name !== undefined) updates.name = body.name;
     if (body.governmentType !== undefined) updates.governmentType = body.governmentType;
     if (body.traditions !== undefined) updates.traditions = body.traditions;

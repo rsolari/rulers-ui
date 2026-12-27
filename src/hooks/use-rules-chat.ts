@@ -2,6 +2,11 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { readErrorMessage } from '@/lib/http';
+import {
+  RULES_CHAT_MAX_MESSAGES,
+  RULES_CHAT_MAX_MESSAGE_LENGTH,
+  RULES_CHAT_MAX_TOTAL_LENGTH,
+} from '@/lib/rules-chat-limits';
 
 export interface ChatMessage {
   id: string;
@@ -40,6 +45,24 @@ function persistMessages(messages: ChatMessage[]) {
   }
 }
 
+function buildRequestMessages(messages: ChatMessage[]) {
+  const history: Pick<ChatMessage, 'role' | 'content'>[] = [];
+  let remaining = RULES_CHAT_MAX_TOTAL_LENGTH;
+
+  for (let i = messages.length - 1; i >= 0 && history.length < RULES_CHAT_MAX_MESSAGES; i--) {
+    const { role, content } = messages[i];
+    const trimmed = content.trim();
+    if (!trimmed) continue;
+
+    const length = Math.min(trimmed.length, RULES_CHAT_MAX_MESSAGE_LENGTH);
+    if (length > remaining) break;
+    history.push({ role, content: trimmed.slice(0, length) });
+    remaining -= length;
+  }
+
+  return history.reverse();
+}
+
 export function useRulesChat() {
   const [messages, setMessages] = useState<ChatMessage[]>(() => loadPersistedMessages());
   const [status, setStatus] = useState<RulesChatStatus>('idle');
@@ -54,11 +77,10 @@ export function useRulesChat() {
     }
   }, [messages, status]);
 
-  const sendMessage = useCallback(async (content: string) => {
-    const trimmed = content.trim();
-    if (!trimmed || status === 'streaming') return;
+  const submit = useCallback(async (content: string, history: ChatMessage[]) => {
+    const trimmed = content.trim().slice(0, RULES_CHAT_MAX_MESSAGE_LENGTH);
+    if (!trimmed || abortRef.current) return;
 
-    abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -73,18 +95,17 @@ export function useRulesChat() {
       content: '',
     };
 
-    const updatedMessages = [...messagesRef.current, userMessage];
-    setMessages([...updatedMessages, assistantMessage]);
+    const updatedMessages = [...history, userMessage, assistantMessage];
+    setMessages(updatedMessages);
     setStatus('streaming');
     setError(null);
 
+    let responseText = '';
     try {
       const response = await fetch('/api/rules-chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: updatedMessages.map((m) => ({ role: m.role, content: m.content })),
-        }),
+        body: JSON.stringify({ messages: buildRequestMessages(updatedMessages) }),
         signal: controller.signal,
       });
 
@@ -97,51 +118,45 @@ export function useRulesChat() {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
 
-      while (true) {
+      for (;;) {
         const { done, value } = await reader.read();
-        if (done) {
-          const finalText = decoder.decode();
-          if (finalText) {
-            assistantMessage.content += finalText;
-            setMessages((prev) => {
-              const next = [...prev];
-              next[next.length - 1] = { ...assistantMessage };
-              return next;
-            });
-          }
-          break;
-        }
+        if (abortRef.current !== controller) return;
+        if (controller.signal.aborted) break;
 
-        const text = decoder.decode(value, { stream: true });
-        assistantMessage.content += text;
-        setMessages((prev) => {
-          const next = [...prev];
-          next[next.length - 1] = { ...assistantMessage };
-          return next;
-        });
+        const text = done ? decoder.decode() : decoder.decode(value, { stream: true });
+        if (text) {
+          responseText += text;
+          const message = { ...assistantMessage, content: responseText };
+          setMessages((prev) => {
+            if (prev.at(-1)?.id !== message.id) return prev;
+            const next = prev.slice();
+            next[next.length - 1] = message;
+            return next;
+          });
+        }
+        if (done) break;
       }
 
       setStatus('idle');
     } catch (err) {
-      if ((err as Error).name === 'AbortError') {
-        if (assistantMessage.content) {
-          setStatus('idle');
-        } else {
-          setMessages((prev) => (prev[prev.length - 1]?.content === '' ? prev.slice(0, -1) : prev));
-          setStatus('idle');
-        }
-        return;
+      if (abortRef.current !== controller) return;
+      if (controller.signal.aborted) {
+        setStatus('idle');
+      } else {
+        setError(err instanceof Error ? err.message : 'Something went wrong');
+        setStatus('error');
       }
-      setError(err instanceof Error ? err.message : 'Something went wrong');
-      setMessages((prev) => {
-        if (prev[prev.length - 1]?.content === '') {
-          return prev.slice(0, -1);
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        if (!responseText) {
+          setMessages((prev) => prev.at(-1)?.id === assistantMessage.id ? prev.slice(0, -1) : prev);
         }
-        return prev;
-      });
-      setStatus('error');
+      }
     }
-  }, [status]);
+  }, []);
+
+  const sendMessage = useCallback((content: string) => submit(content, messagesRef.current), [submit]);
 
   const abort = useCallback(() => {
     abortRef.current?.abort();
@@ -152,18 +167,13 @@ export function useRulesChat() {
     const lastUserIdx = msgs.findLastIndex((m) => m.role === 'user');
     if (lastUserIdx === -1) return;
 
-    const lastUserContent = msgs[lastUserIdx].content;
-    setMessages(msgs.slice(0, lastUserIdx));
-    setError(null);
-    setStatus('idle');
-
-    setTimeout(() => {
-      void sendMessage(lastUserContent);
-    }, 0);
-  }, [sendMessage]);
+    void submit(msgs[lastUserIdx].content, msgs.slice(0, lastUserIdx));
+  }, [submit]);
 
   const clearChat = useCallback(() => {
-    abortRef.current?.abort();
+    const controller = abortRef.current;
+    abortRef.current = null;
+    controller?.abort();
     setMessages([]);
     setError(null);
     setStatus('idle');

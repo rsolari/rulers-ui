@@ -435,7 +435,7 @@ describe('prepareShipConstruction', () => {
 });
 
 describe('prepareTradeRouteCreation', () => {
-  it('computes exports from each realm product set instead of trusting route input', () => {
+  it('leaves initial exports empty until the selected route is resolved', () => {
     const prepared = prepareTradeRouteCreation({
       realm1Id: 'realm-1',
       realm2Id: 'realm-2',
@@ -470,8 +470,6 @@ describe('prepareTradeRouteCreation', () => {
       },
       settlement1Buildings: [],
       settlement2Buildings: [],
-      realm1Products: ['Ore', 'Stone', 'Gold'],
-      realm2Products: ['Stone', 'Tea'],
     }, () => 'trade-1');
 
     expect(prepared.row.id).toBe('trade-1');
@@ -516,8 +514,6 @@ describe('prepareTradeRouteCreation', () => {
       },
       settlement1Buildings: [],
       settlement2Buildings: ['Port'],
-      realm1Products: [],
-      realm2Products: [],
     }, () => 'trade-2'));
 
     expect(error.code).toBe('trade_route_port_required');
@@ -538,7 +534,6 @@ describe('createBuilding', () => {
       id: 'game-1',
       name: 'Building Rules Test',
       gmCode: 'gm-1',
-      playerCode: 'player-1',
       currentYear: 2,
       currentSeason: 'Summer',
       turnPhase: 'Submission',
@@ -815,7 +810,6 @@ describe('createTroopRecruitment', () => {
       id: 'game-1',
       name: 'Rules Test',
       gmCode: 'gm-1',
-      playerCode: 'player-1',
       currentYear,
       currentSeason,
       turnPhase: 'Submission',
@@ -1120,7 +1114,6 @@ describe('createShipConstruction', () => {
       id: 'game-1',
       name: 'Naval Rules Test',
       gmCode: 'gm-1',
-      playerCode: 'player-1',
       currentYear,
       currentSeason,
       turnPhase: 'Submission',

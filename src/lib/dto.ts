@@ -19,7 +19,7 @@ export interface ToRealmDtoOptions {
   overview?: RealmOverviewDto | null;
 }
 
-export function toPublicGame(game: GameRecord, role: 'gm' | 'player' | null): GameDto {
+export function toGameDto(game: GameRecord, isGm: boolean): GameDto {
   return {
     id: game.id,
     name: game.name,
@@ -29,7 +29,7 @@ export function toPublicGame(game: GameRecord, role: 'gm' | 'player' | null): Ga
     currentSeason: game.currentSeason as Season,
     turnPhase: game.turnPhase as TurnPhase,
     createdAt: game.createdAt,
-    ...(role === 'gm' ? { gmCode: game.gmCode } : {}),
+    ...(isGm ? { gmCode: game.gmCode } : {}),
   };
 }
 

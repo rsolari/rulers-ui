@@ -100,15 +100,18 @@ type ExclusiveOfficeScope = {
 function getNobleExclusiveOfficeConflict(
   database: DatabaseExecutor,
   nobleId: string,
+  realmId: string,
   scope: ExclusiveOfficeScope = {},
 ) {
   const settlementConflict = database.select({
     name: settlements.name,
   })
     .from(settlements)
-    .where(scope.settlementId
-      ? and(eq(settlements.governingNobleId, nobleId), ne(settlements.id, scope.settlementId))
-      : eq(settlements.governingNobleId, nobleId))
+    .where(and(
+      eq(settlements.realmId, realmId),
+      eq(settlements.governingNobleId, nobleId),
+      scope.settlementId ? ne(settlements.id, scope.settlementId) : undefined,
+    ))
     .get();
 
   if (settlementConflict) {
@@ -119,9 +122,11 @@ function getNobleExclusiveOfficeConflict(
     name: armies.name,
   })
     .from(armies)
-    .where(scope.armyId
-      ? and(eq(armies.generalId, nobleId), ne(armies.id, scope.armyId))
-      : eq(armies.generalId, nobleId))
+    .where(and(
+      eq(armies.realmId, realmId),
+      eq(armies.generalId, nobleId),
+      scope.armyId ? ne(armies.id, scope.armyId) : undefined,
+    ))
     .get();
 
   if (armyConflict) {
@@ -132,9 +137,11 @@ function getNobleExclusiveOfficeConflict(
     name: fleets.name,
   })
     .from(fleets)
-    .where(scope.fleetId
-      ? and(eq(fleets.admiralId, nobleId), ne(fleets.id, scope.fleetId))
-      : eq(fleets.admiralId, nobleId))
+    .where(and(
+      eq(fleets.realmId, realmId),
+      eq(fleets.admiralId, nobleId),
+      scope.fleetId ? ne(fleets.id, scope.fleetId) : undefined,
+    ))
     .get();
 
   if (fleetConflict) {
@@ -145,9 +152,11 @@ function getNobleExclusiveOfficeConflict(
     name: guildsOrdersSocieties.name,
   })
     .from(guildsOrdersSocieties)
-    .where(scope.gosId
-      ? and(eq(guildsOrdersSocieties.leaderId, nobleId), ne(guildsOrdersSocieties.id, scope.gosId))
-      : eq(guildsOrdersSocieties.leaderId, nobleId))
+    .where(and(
+      eq(guildsOrdersSocieties.ownerRealmId, realmId),
+      eq(guildsOrdersSocieties.leaderId, nobleId),
+      scope.gosId ? ne(guildsOrdersSocieties.id, scope.gosId) : undefined,
+    ))
     .get();
 
   if (gosConflict) {
@@ -166,7 +175,7 @@ export function assertNobleCanHoldExclusiveOffice(
 ) {
   assertNobleCanHoldOffice(noble, realmId, roleLabel);
 
-  const conflict = getNobleExclusiveOfficeConflict(database, noble.id, scope);
+  const conflict = getNobleExclusiveOfficeConflict(database, noble.id, realmId, scope);
 
   if (conflict) {
     throw new GovernanceError(`${noble.name} already serves as ${conflict} and cannot also hold ${roleLabel}`, 400);
@@ -263,6 +272,8 @@ export function grantTitle(
 export function revokeTitles(
   database: DatabaseExecutor,
   params: {
+    gameId: string;
+    realmId?: string;
     year: number;
     season: Season;
     nobleId?: string;
@@ -273,8 +284,9 @@ export function revokeTitles(
     gosId?: string;
   },
 ) {
-  const predicates = [eq(nobleTitles.isActive, true)];
+  const predicates = [eq(nobleTitles.gameId, params.gameId), eq(nobleTitles.isActive, true)];
 
+  if (params.realmId) predicates.push(eq(nobleTitles.realmId, params.realmId));
   if (params.nobleId) predicates.push(eq(nobleTitles.nobleId, params.nobleId));
   if (params.type) predicates.push(eq(nobleTitles.type, params.type));
   if (params.settlementId) predicates.push(eq(nobleTitles.settlementId, params.settlementId));
@@ -294,39 +306,40 @@ export function revokeTitles(
 
 export function clearNobleOffices(
   database: DatabaseExecutor,
-  nobleId: string,
+  noble: Pick<typeof nobles.$inferSelect, 'id' | 'realmId'>,
 ) {
+  const { id: nobleId, realmId } = noble;
   database.update(realms)
     .set({
       rulerNobleId: null,
       heirNobleId: null,
       actingRulerNobleId: null,
     })
-    .where(or(
+    .where(and(eq(realms.id, realmId), or(
       eq(realms.rulerNobleId, nobleId),
       eq(realms.heirNobleId, nobleId),
       eq(realms.actingRulerNobleId, nobleId),
-    ))
+    )))
     .run();
 
   database.update(settlements)
     .set({ governingNobleId: null })
-    .where(eq(settlements.governingNobleId, nobleId))
+    .where(and(eq(settlements.realmId, realmId), eq(settlements.governingNobleId, nobleId)))
     .run();
 
   database.update(armies)
     .set({ generalId: null })
-    .where(eq(armies.generalId, nobleId))
+    .where(and(eq(armies.realmId, realmId), eq(armies.generalId, nobleId)))
     .run();
 
   database.update(fleets)
     .set({ admiralId: null })
-    .where(eq(fleets.admiralId, nobleId))
+    .where(and(eq(fleets.realmId, realmId), eq(fleets.admiralId, nobleId)))
     .run();
 
   database.update(guildsOrdersSocieties)
     .set({ leaderId: null })
-    .where(eq(guildsOrdersSocieties.leaderId, nobleId))
+    .where(and(eq(guildsOrdersSocieties.ownerRealmId, realmId), eq(guildsOrdersSocieties.leaderId, nobleId)))
     .run();
 }
 

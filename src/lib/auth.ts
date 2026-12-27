@@ -1,24 +1,12 @@
-import { randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { cookies } from 'next/headers';
-import { and, eq } from 'drizzle-orm';
-import { db } from '@/db';
-import { games, playerSlots, realms } from '@/db/schema';
+import { and, eq, gt, lte } from 'drizzle-orm';
+import { db, type DatabaseExecutor } from '@/db';
+import { authSessions, games, playerSlots, realms } from '@/db/schema';
 import type { GameInitState, GMSetupState, PlayerSetupState } from '@/types/game';
 
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 30;
-
-const NULL_SESSION: PublicSession = {
-  role: null,
-  gameId: null,
-  realmId: null,
-  initState: null,
-  gmSetupState: null,
-  playerSetupState: null,
-  displayName: null,
-  territoryId: null,
-  claimCode: null,
-};
-
+export const sessionCookieName = 'rulers-session';
 export const sessionCookieOptions = {
   path: '/',
   httpOnly: true,
@@ -39,6 +27,18 @@ interface PublicSession {
   claimCode: string | null;
 }
 
+const NULL_SESSION: PublicSession = {
+  role: null,
+  gameId: null,
+  realmId: null,
+  initState: null,
+  gmSetupState: null,
+  playerSetupState: null,
+  displayName: null,
+  territoryId: null,
+  claimCode: null,
+};
+
 export class AuthError extends Error {
   status: number;
 
@@ -52,223 +52,153 @@ export function isAuthError(error: unknown): error is AuthError {
   return error instanceof AuthError;
 }
 
-export function generateGameCode(): string {
+// New code kinds have distinct prefixes and are longer than legacy six-character codes.
+export function generateGameCode(kind: 'player' | 'gm' = 'player'): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
-  for (let i = 0; i < 6; i++) {
-    code += chars[randomInt(0, chars.length)];
+  let code = kind === 'gm' ? 'G' : 'P';
+  for (let i = 0; i < 11; i++) {
+    code += chars[randomInt(chars.length)];
   }
   return code;
 }
 
-async function getCookieValue(name: string) {
-  const cookieStore = await cookies();
-  return cookieStore.get(name)?.value ?? null;
+type SessionIdentity = { gameId: string } & (
+  | { role: 'gm'; slotId?: never }
+  | { role: 'player'; slotId: string }
+);
+
+function digestToken(token: string) {
+  return createHash('sha256').update(token).digest('hex');
 }
 
-async function getGameIdCookie(): Promise<string | null> {
-  return getCookieValue('rulers-game-id');
+export function createSession(identity: SessionIdentity, database: DatabaseExecutor = db): string {
+  const now = new Date();
+  const token = randomBytes(32).toString('base64url');
+  database.delete(authSessions).where(lte(authSessions.expiresAt, now)).run();
+  database.insert(authSessions).values({
+    ...identity,
+    tokenDigest: digestToken(token),
+    expiresAt: new Date(now.getTime() + COOKIE_MAX_AGE * 1000),
+  }).run();
+  return token;
 }
 
-async function getClaimCode(): Promise<string | null> {
-  return getCookieValue('rulers-claim-code');
+interface SessionRow {
+  role: 'gm' | 'player';
+  game: typeof games.$inferSelect;
+  slot: typeof playerSlots.$inferSelect | null;
 }
 
-export async function getGmCode(): Promise<string | null> {
-  return getCookieValue('rulers-gm-code');
-}
+async function readSession(gameId?: string): Promise<SessionRow | null> {
+  const token = (await cookies()).get(sessionCookieName)?.value;
+  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
 
-export async function resolveSessionFromCookies(): Promise<PublicSession> {
-  const gameId = await getGameIdCookie();
-
-  if (!gameId) {
-    return NULL_SESSION;
-  }
-
-  const game = await db.select().from(games).where(eq(games.id, gameId)).get();
-  if (!game) {
-    return NULL_SESSION;
-  }
-
-  const gmCode = await getGmCode();
-  if (gmCode && gmCode === game.gmCode) {
-    return {
-      ...NULL_SESSION,
-      role: 'gm',
-      gameId: game.id,
-      initState: game.initState,
-      gmSetupState: game.gmSetupState,
-    };
-  }
-
-  const claimCode = await getClaimCode();
-  if (!claimCode) {
-    return NULL_SESSION;
-  }
-
-  const slot = await db.select().from(playerSlots)
+  const row = db.select({ role: authSessions.role, game: games, slot: playerSlots })
+    .from(authSessions)
+    .innerJoin(games, eq(games.id, authSessions.gameId))
+    .leftJoin(playerSlots, and(eq(playerSlots.id, authSessions.slotId), eq(playerSlots.gameId, authSessions.gameId)))
     .where(and(
-      eq(playerSlots.gameId, game.id),
-      eq(playerSlots.claimCode, claimCode),
+      eq(authSessions.tokenDigest, digestToken(token)),
+      gt(authSessions.expiresAt, new Date()),
+      gameId === undefined ? undefined : eq(authSessions.gameId, gameId),
     ))
     .get();
 
-  if (!slot) {
-    return NULL_SESSION;
-  }
+  return row && (row.role === 'gm' || row.slot) ? row : null;
+}
 
+function publicSession(row: SessionRow): PublicSession {
+  const { game, slot, role } = row;
   return {
-    ...NULL_SESSION,
-    role: 'player',
+    role,
     gameId: game.id,
-    realmId: slot.realmId ?? null,
+    realmId: slot?.realmId ?? null,
     initState: game.initState,
     gmSetupState: game.gmSetupState,
-    playerSetupState: slot.setupState,
-    displayName: slot.displayName ?? null,
-    territoryId: slot.territoryId,
-    claimCode,
+    playerSetupState: slot?.setupState ?? null,
+    displayName: slot?.displayName ?? null,
+    territoryId: slot?.territoryId ?? null,
+    claimCode: slot?.claimCode ?? null,
   };
 }
 
+export async function resolveSessionFromCookies(): Promise<PublicSession> {
+  const row = await readSession();
+  return row ? publicSession(row) : NULL_SESSION;
+}
+
 export async function requireGame(gameId: string) {
-  const game = await db.select().from(games).where(eq(games.id, gameId)).get();
-
-  if (!game) {
-    throw new AuthError('Game not found', 404);
-  }
-
+  const game = db.select().from(games).where(eq(games.id, gameId)).get();
+  if (!game) throw new AuthError('Game not found', 404);
   return game;
+}
+
+export async function isGameGM(gameId: string): Promise<boolean> {
+  return (await readSession(gameId))?.role === 'gm';
 }
 
 export async function requireGM(gameId: string) {
-  const game = await requireGame(gameId);
-  const gmCode = await getGmCode();
-
-  if (!gmCode || gmCode !== game.gmCode) {
-    throw new AuthError('GM access required', 403);
-  }
-
-  return game;
+  const row = await readSession(gameId);
+  if (row?.role === 'gm') return row.game;
+  await requireGame(gameId);
+  throw new AuthError('GM access required', 403);
 }
 
 export async function requirePlayerSlot(gameId: string) {
+  const row = await readSession(gameId);
+  if (row?.role === 'player' && row.slot) return row.slot;
   await requireGame(gameId);
-
-  const claimCode = await getClaimCode();
-  if (!claimCode) {
-    throw new AuthError('Player access required', 403);
-  }
-
-  const slot = await db.select().from(playerSlots)
-    .where(and(
-      eq(playerSlots.gameId, gameId),
-      eq(playerSlots.claimCode, claimCode),
-    ))
-    .get();
-
-  if (!slot) {
-    throw new AuthError('Player access required', 403);
-  }
-
-  return slot;
+  throw new AuthError('Player access required', 403);
 }
 
 export async function requireInitState(gameId: string, ...allowedStates: GameInitState[]) {
   const game = await requireGame(gameId);
-
   if (!allowedStates.includes(game.initState)) {
     throw new AuthError(`Game must be in ${allowedStates.join(' or ')}`, 403);
   }
-
   return game;
 }
 
-export async function requireRealmOwner(gameId: string, realmId: string) {
-  const game = await requireGame(gameId);
-  const realm = await db.select().from(realms)
-    .where(and(
-      eq(realms.id, realmId),
-      eq(realms.gameId, gameId),
-    ))
-    .get();
-
-  if (!realm) {
-    throw new AuthError('Realm not found', 404);
-  }
-
-  const gmCode = await getGmCode();
-  if (gmCode && gmCode === game.gmCode) {
-    return realm;
-  }
-
-  const claimCode = await getClaimCode();
-  if (!claimCode) {
+function ownedRealm(gameId: string, realmId: string, session: PublicSession) {
+  if (session.gameId !== gameId || (session.role !== 'gm' && session.realmId !== realmId)) {
     throw new AuthError('Realm ownership required', 403);
   }
-
-  const slot = await db.select().from(playerSlots)
-    .where(and(
-      eq(playerSlots.gameId, gameId),
-      eq(playerSlots.claimCode, claimCode),
-      eq(playerSlots.realmId, realmId),
-    ))
+  const realm = db.select().from(realms)
+    .where(and(eq(realms.id, realmId), eq(realms.gameId, gameId)))
     .get();
-
-  if (!slot) {
-    throw new AuthError('Realm ownership required', 403);
-  }
-
+  if (!realm) throw new AuthError('Realm not found', 404);
   return realm;
 }
 
+export async function requireRealmOwner(gameId: string, realmId: string) {
+  const { session } = await requireGameParticipant(gameId);
+  return ownedRealm(gameId, realmId, session);
+}
+
 export async function requireOwnedRealmAccess(gameId: string, requestedRealmId?: string | null) {
-  const session = await resolveSessionFromCookies();
-  const isPlayerForGame = session.gameId === gameId && session.role === 'player';
-
-  if (isPlayerForGame) {
-    if (!session.realmId) {
-      throw new AuthError('Realm access required', 403);
-    }
-
-    if (requestedRealmId && requestedRealmId !== session.realmId) {
-      throw new AuthError('Realm ownership required', 403);
-    }
-
-    const realm = await requireRealmOwner(gameId, session.realmId);
-    return { realm, realmId: session.realmId, session };
+  const { session } = await requireGameParticipant(gameId);
+  const realmId = session.role === 'player' ? session.realmId : requestedRealmId;
+  if (!realmId) {
+    throw session.role === 'player' ? new AuthError('Realm access required', 403) : new AuthError('realmId required', 400);
   }
-
-  if (!requestedRealmId) {
-    throw new AuthError('realmId required', 400);
+  if (requestedRealmId && requestedRealmId !== realmId) {
+    throw new AuthError('Realm ownership required', 403);
   }
-
-  const realm = await requireRealmOwner(gameId, requestedRealmId);
-  return { realm, realmId: requestedRealmId, session };
+  return { realm: ownedRealm(gameId, realmId, session), realmId, session };
 }
 
 export async function requireGameParticipant(gameId: string) {
-  const game = await requireGame(gameId);
-  const session = await resolveSessionFromCookies();
-
-  if (session.gameId !== gameId || (session.role !== 'gm' && session.role !== 'player')) {
+  const row = await readSession(gameId);
+  if (!row) {
+    await requireGame(gameId);
     throw new AuthError('Game membership required', 403);
   }
-
-  return {
-    game,
-    session,
-    isGm: session.role === 'gm',
-    realmId: session.realmId,
-  };
+  const session = publicSession(row);
+  return { game: row.game, session, isGm: row.role === 'gm', realmId: session.realmId };
 }
 
 export async function requireAuthenticatedSession() {
-  const session = await resolveSessionFromCookies();
-
-  if (session.gameId === null || (session.role !== 'gm' && session.role !== 'player')) {
-    throw new AuthError('Authentication required', 401);
-  }
-
-  return session;
+  const row = await readSession();
+  if (!row) throw new AuthError('Authentication required', 401);
+  return { ...publicSession(row), gameId: row.game.id, role: row.role };
 }

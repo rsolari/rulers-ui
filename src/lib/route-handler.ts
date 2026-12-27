@@ -2,26 +2,42 @@ import { NextResponse } from 'next/server';
 import type { z } from 'zod';
 import { apiErrorResponse, ValidationError } from '@/lib/api-errors';
 
-export async function parseJsonBody<T = Record<string, unknown>>(
+export async function parseJsonBody<T>(
   request: Request,
-  schema?: z.ZodType<T>,
+  schema: z.ZodType<T>,
+  maxBytes?: number,
 ): Promise<T> {
   let raw: unknown;
   try {
-    raw = await request.json();
-  } catch {
+    if (maxBytes === undefined || !request.body) {
+      raw = await request.json();
+    } else {
+      const reader = request.body.getReader();
+      const decoder = new TextDecoder();
+      let bytes = 0;
+      let text = '';
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes += value.byteLength;
+          if (bytes > maxBytes) {
+            void reader.cancel().catch(() => {});
+            throw new ValidationError('Request body is too large', undefined, 413, 'body_too_large');
+          }
+          text += decoder.decode(value, { stream: true });
+        }
+        raw = JSON.parse(text + decoder.decode());
+      } finally {
+        reader.releaseLock();
+      }
+    }
+  } catch (error) {
+    if (error instanceof ValidationError) throw error;
     throw new ValidationError('Request body must be valid JSON');
   }
 
-  if (schema) {
-    return schema.parse(raw);
-  }
-
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new ValidationError('Request body must be a JSON object');
-  }
-
-  return raw as T;
+  return schema.parse(raw);
 }
 
 export function handleApiError(error: unknown): NextResponse {
@@ -42,11 +58,10 @@ export function createRouteHandler<P extends Record<string, string> = Record<str
 ) {
   return async (
     request: Request,
-    context?: { params: Promise<P> },
+    context: { params: Promise<P> },
   ): Promise<Response> => {
     try {
-      const params = context?.params ? await context.params : ({} as P);
-      return await handler(request, { params });
+      return await handler(request, { params: await context.params });
     } catch (error) {
       return handleApiError(error);
     }

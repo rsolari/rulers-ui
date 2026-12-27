@@ -1,8 +1,21 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { z } from 'zod';
+import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { requireGM } from '@/lib/auth';
 import { createGovernanceEvent, grantTitle, requireRealmNoble } from '@/lib/game-logic/nobles';
+import { datedNotesSchema, idSchema, officeReferencesSchema } from '../governance/schemas';
+import { validateOfficeReferences } from '../governance/references';
+
+const titleSchema = datedNotesSchema.merge(officeReferencesSchema).extend({
+  realmId: idSchema,
+  nobleId: idSchema,
+  type: z.enum([
+    'settlement_governor', 'army_general', 'fleet_admiral', 'gos_leader',
+    'heir_designation', 'honorary', 'custom',
+  ]),
+  label: z.string(),
+});
 
 export async function POST(
   request: Request,
@@ -10,10 +23,11 @@ export async function POST(
 ) {
   try {
     const { gameId } = await params;
-    const body = await request.json();
     await requireGM(gameId);
+    const body = await parseJsonBody(request, titleSchema);
 
     const title = db.transaction((tx) => {
+      validateOfficeReferences(tx, { ...body, gameId });
       requireRealmNoble(tx, body.realmId, body.nobleId);
       const nextTitle = grantTitle(tx, {
         gameId,
@@ -23,6 +37,7 @@ export async function POST(
         label: body.label,
         settlementId: body.settlementId ?? null,
         armyId: body.armyId ?? null,
+        fleetId: body.fleetId ?? null,
         gosId: body.gosId ?? null,
         year: body.year,
         season: body.season,
@@ -38,6 +53,7 @@ export async function POST(
         nobleId: body.nobleId,
         settlementId: body.settlementId ?? null,
         armyId: body.armyId ?? null,
+        fleetId: body.fleetId ?? null,
         gosId: body.gosId ?? null,
         description: body.notes?.trim() || `${body.label} was granted.`,
       });
@@ -47,8 +63,6 @@ export async function POST(
 
     return NextResponse.json({ title });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

@@ -75,11 +75,7 @@ const mapMocks = vi.hoisted(() => ({
       { q: 2, r: 0, kind: 'land', terrainType: 'flat_farmland', territoryKey: 'kingdom-1' },
     ],
   })),
-  getActiveCuratedMapTerritories: vi.fn(() => [{
-    key: 'kingdom-1',
-    name: 'Kingdom 1',
-    description: 'Map Description',
-  }]),
+  isCuratedMapKey: (key: string) => key === 'world-v1',
   importCuratedGameMap: vi.fn(() => ({
     gameMapId: 'game-map-1',
     territoryHexIds: new Map([['kingdom-1', ['hex-1', 'hex-2', 'hex-3']]]),
@@ -106,7 +102,6 @@ describe('POST /api/game/[gameId]/setup', () => {
     uuidMock.mockReset();
     authMocks.generateGameCode.mockReset();
     mapMocks.getCuratedMapDefinition.mockClear();
-    mapMocks.getActiveCuratedMapTerritories.mockClear();
     mapMocks.importCuratedGameMap.mockClear();
     mocks.queryGetByTable.set(games, {
       id: 'game-1',
@@ -635,8 +630,9 @@ describe('POST /api/game/[gameId]/setup', () => {
     });
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({
+    await expect(response.json()).resolves.toMatchObject({
       error: 'Starting settlements in T1 cannot share the same hex.',
+      code: 'validation_error',
     });
   });
 });

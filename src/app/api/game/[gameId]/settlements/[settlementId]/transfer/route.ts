@@ -8,7 +8,7 @@ import { requireGM } from '@/lib/auth';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import type { TurmoilSource, Season } from '@/types/game';
 
-const transferSettlementSchema = z.object({
+const transferSettlementSchema = z.strictObject({
   targetRealmId: z.string().min(1, 'targetRealmId is required'),
   transferTerritory: z.boolean().optional().default(false),
 });

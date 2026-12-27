@@ -36,7 +36,7 @@ export async function GET(
     const ruler = realm?.rulerNobleId
       ? await db.select({
         familyId: nobles.familyId,
-      }).from(nobles).where(eq(nobles.id, realm.rulerNobleId)).get()
+      }).from(nobles).where(and(eq(nobles.id, realm.rulerNobleId), eq(nobles.realmId, realmId))).get()
       : null;
 
     return NextResponse.json(families.map((family) => ({

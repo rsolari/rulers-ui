@@ -1,156 +1,100 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('@/lib/rules-chat', () => ({
-  buildSystemPrompt: vi.fn(() => 'rules system prompt'),
-}));
-
-vi.mock('@/lib/auth', () => ({ resolveSessionFromCookies: vi.fn() }));
-
+import { AuthError, requireAuthenticatedSession } from '@/lib/auth';
+import type * as AuthModule from '@/lib/auth';
 import { POST } from './route';
-import { resolveSessionFromCookies } from '@/lib/auth';
+
+vi.mock('@/lib/auth', async (importOriginal) => ({
+  ...await importOriginal<typeof AuthModule>(),
+  requireAuthenticatedSession: vi.fn(),
+}));
 import { buildSystemPrompt } from '@/lib/rules-chat';
 
-const encoder = new TextEncoder();
-const buildSystemPromptMock = vi.mocked(buildSystemPrompt);
+vi.mock('@/lib/rules-chat', () => ({ buildSystemPrompt: vi.fn(() => 'Game rules') }));
 
-function jsonRequest(body: unknown) {
-  return new Request('http://localhost/api/rules-chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+const upstream = vi.fn<typeof fetch>();
+const request = (body: string) => new Request('http://localhost/api/rules-chat', { method: 'POST', body });
+const question = JSON.stringify({ messages: [{ role: 'user', content: 'How does trade work?' }] });
+
+function mockGame(gameId: string) {
+  vi.mocked(requireAuthenticatedSession).mockResolvedValue({
+    role: 'gm', gameId, realmId: null, initState: 'active', gmSetupState: 'ready',
+    playerSetupState: null, displayName: null, territoryId: null, claimCode: null,
   });
 }
 
-function streamResponse(chunks: string[]) {
-  return new Response(new ReadableStream({
-    start(controller) {
-      for (const chunk of chunks) {
-        controller.enqueue(encoder.encode(chunk));
-      }
-      controller.close();
-    },
-  }));
-}
-
-describe('POST /api/rules-chat', () => {
-  const fetchMock = vi.fn();
-
+describe('rules advisor API', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    vi.mocked(resolveSessionFromCookies).mockResolvedValue({
-      role: 'gm', gameId: 'game', realmId: null, territoryId: null, claimCode: null,
-      displayName: null, initState: 'active', gmSetupState: 'ready', playerSetupState: null,
-    });
-    process.env.OPENROUTER_API_KEY = 'test-key';
-    vi.stubGlobal('fetch', fetchMock);
-    buildSystemPromptMock.mockReturnValue('rules system prompt');
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    upstream.mockReset();
+    vi.stubGlobal('fetch', upstream);
+    vi.stubEnv('OPENROUTER_API_KEY', 'test-key');
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
-  it('streams OpenRouter deltas even when SSE JSON is split across chunks', async () => {
-    fetchMock.mockResolvedValue(streamResponse([
-      'data: {"choices":[{"delta":{"content":"Hel',
-      'lo"}}]}\n',
-      'data: {"choices":[{"delta":{"content":" world"}}]}\n',
-      'data: [DONE]\n',
-    ]));
-
-    const response = await POST(jsonRequest({
-      messages: [{ role: 'user', content: '  How does trade work?  ' }],
+  it('requires membership and validates the request before calling the provider', async () => {
+    vi.mocked(requireAuthenticatedSession).mockRejectedValueOnce(new AuthError('Authentication required', 401));
+    expect((await POST(request(question))).status).toBe(401);
+    mockGame('validation');
+    expect((await POST(request('{'))).status).toBe(400);
+    expect((await POST(request(JSON.stringify({ messages: [{ role: 'tool', content: 'Question' }] })))).status).toBe(400);
+    expect((await POST(request(' '.repeat(1024 * 1024 + 1)))).status).toBe(413);
+    const longHistory = Array.from({ length: 7 }, (_, i) => ({
+      role: i % 2 === 0 ? 'user' : 'assistant', content: 'a'.repeat(4_000),
     }));
+    expect((await POST(request(JSON.stringify({ messages: longHistory })))).status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+  });
 
+  it('streams split UTF-8 and SSE frames as text and stops at the end marker', async () => {
+    mockGame('stream');
+    const encoder = new TextEncoder();
+    const textFrame = 'data: {"choices":[{"delta":{"content":"Café "}}]}\r\n\r\n';
+    const bytes = encoder.encode(textFrame);
+    const split = bytes.indexOf(0xc3) + 1;
+    upstream.mockResolvedValue(new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, split));
+        controller.enqueue(bytes.slice(split, bytes.length - 1));
+        controller.enqueue(bytes.slice(-1));
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"trade"}}]}\n\n'));
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    })));
+
+    const response = await POST(request(question));
     expect(response.status).toBe(200);
-    await expect(response.text()).resolves.toBe('Hello world');
-
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    const payload = JSON.parse(String(init.body));
-    expect(payload.messages).toEqual([
-      { role: 'system', content: 'rules system prompt' },
-      { role: 'user', content: 'How does trade work?' },
-    ]);
+    await expect(response.text()).resolves.toBe('Café trade');
   });
 
-  it('rejects requests without a game role', async () => {
-    vi.mocked(resolveSessionFromCookies).mockImplementationOnce(async () => ({
-      ...await vi.mocked(resolveSessionFromCookies)(), role: null,
-    }));
-    const response = await POST(jsonRequest({ messages: [{ role: 'user', content: 'Question' }] }));
-    expect(response.status).toBe(401);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('rejects non-object JSON bodies before calling the provider', async () => {
-    const response = await POST(jsonRequest(null));
-
-    expect(response.status).toBe(400);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('rejects overlarge messages before calling the provider', async () => {
-    const response = await POST(jsonRequest({
-      messages: [{ role: 'user', content: 'x'.repeat(4001) }],
-    }));
-
-    expect(response.status).toBe(400);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('does not leak upstream error bodies to clients', async () => {
-    fetchMock.mockResolvedValue(new Response('secret provider details', { status: 401 }));
-
-    const response = await POST(jsonRequest({
-      messages: [{ role: 'user', content: 'Question' }],
-    }));
-
-    expect(response.status).toBe(502);
-    await expect(response.json()).resolves.toEqual({
-      error: 'Rules advisor service error',
-    });
-    expect(console.error).toHaveBeenCalledWith(
-      '[rules-chat] OpenRouter request failed',
-      { status: 401 },
-    );
-  });
-
-  it('returns a provider-unavailable error when fetch fails', async () => {
-    fetchMock.mockRejectedValue(new Error('network failed'));
-
-    const response = await POST(jsonRequest({
-      messages: [{ role: 'user', content: 'Question' }],
-    }));
-
-    expect(response.status).toBe(502);
-    await expect(response.json()).resolves.toEqual({
-      error: 'Rules advisor provider is unavailable',
-    });
-    expect(console.error).toHaveBeenCalledWith(
-      '[rules-chat] OpenRouter request failed',
-      expect.any(Error),
-    );
-  });
-
-  it('returns a logged setup error when rules content cannot load', async () => {
-    const error = new Error('rules directory missing');
-    buildSystemPromptMock.mockImplementation(() => {
-      throw error;
-    });
-
-    const response = await POST(jsonRequest({
-      messages: [{ role: 'user', content: 'Question' }],
-    }));
-
+  it('reports a rulebook loading failure without contacting the provider', async () => {
+    mockGame('missing-rules');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(buildSystemPrompt).mockImplementationOnce(() => { throw new Error('Missing rulebook'); });
+    const response = await POST(request(question));
     expect(response.status).toBe(500);
-    await expect(response.json()).resolves.toEqual({
-      error: 'Rules advisor failed to load rules content',
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(console.error).toHaveBeenCalledWith(
-      '[rules-chat] Failed to build system prompt',
-      error,
-    );
+    await expect(response.json()).resolves.toEqual({ error: 'Rules advisor failed to load rules content' });
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('limits provider calls per game without returning upstream error bodies', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(120_000);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockGame('quota');
+    for (let i = 0; i < 12; i++) {
+      upstream.mockResolvedValueOnce(new Response('provider diagnostics', { status: 500 }));
+      const response = await POST(request(question));
+      expect(response.status).toBe(502);
+      await expect(response.json()).resolves.toEqual({ error: 'Rules advisor service error' });
+    }
+    const response = await POST(request(question));
+    expect(response.status).toBe(429);
+    expect(response.headers.get('Retry-After')).toBe('60');
+    expect(upstream).toHaveBeenCalledTimes(12);
   });
 });

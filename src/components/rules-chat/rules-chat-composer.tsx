@@ -2,6 +2,7 @@
 
 import { useRef, useEffect, type KeyboardEvent } from 'react';
 import { Button } from '@/components/ui/button';
+import { RULES_CHAT_MAX_MESSAGE_LENGTH } from '@/lib/rules-chat-limits';
 
 interface RulesChatComposerProps {
   draft: string;
@@ -41,6 +42,7 @@ export function RulesChatComposer({
         onChange={(e) => onDraftChange(e.target.value)}
         onKeyDown={handleKeyDown}
         placeholder="Ask about the rules..."
+        maxLength={RULES_CHAT_MAX_MESSAGE_LENGTH}
         rows={1}
         disabled={isStreaming}
         className="flex-1 resize-none rounded border-2 border-input-border bg-input-bg px-3 py-2 text-sm text-ink-500 placeholder:text-ink-200 focus:border-accent focus:outline-none disabled:opacity-50"

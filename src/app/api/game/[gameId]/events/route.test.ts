@@ -43,8 +43,8 @@ beforeEach(() => {
   migrateDatabase(sqlite);
   database = drizzle(sqlite, { schema });
   database.insert(schema.games).values([
-    { id: 'game-1', name: 'Game', gmCode: 'GM1', playerCode: 'PL1' },
-    { id: 'game-other', name: 'Other game', gmCode: 'GM2', playerCode: 'PL2' },
+    { id: 'game-1', name: 'Game', gmCode: 'GM1' },
+    { id: 'game-other', name: 'Other game', gmCode: 'GM2' },
   ]).run();
   database.insert(schema.realms).values([
     { id: 'realm-1', gameId: 'game-1', name: 'Albion', governmentType: 'Monarch' },
@@ -70,10 +70,10 @@ describe('GET /api/game/[gameId]/events', () => {
     await expect(response.json()).resolves.toEqual({ error: 'Realm ownership required' });
   });
 
-  it('returns only events visible to the participant in the selected turn', async () => {
+  it('returns only player-visible event fields in the selected turn', async () => {
     const event = { gameId: 'game-1', year: 1, season: 'Spring', kind: 'gm_event', status: 'open' } as const;
     database.insert(schema.turnEvents).values([
-      { ...event, id: 'shared', description: 'Shared news', payload: '{"private":true}', mechanicalEffect: 'private' },
+      { ...event, id: 'shared', description: 'Shared news', payload: '{"private":true}', mechanicalEffect: 'private', resolvedBy: 'GM' },
       { ...event, id: 'private', description: 'Other realms only' },
       { ...event, id: 'global', description: 'Global news' },
       { ...event, id: 'legacy', realmId: 'realm-1', description: 'Legacy realm event' },
@@ -97,10 +97,16 @@ describe('GET /api/game/[gameId]/events', () => {
     expect(shared.audienceRealmIds).toEqual(expect.arrayContaining(['realm-1', 'realm-2']));
     expect(shared).not.toHaveProperty('payload');
     expect(shared).not.toHaveProperty('mechanicalEffect');
+    expect(shared).not.toHaveProperty('resolvedBy');
 
     const scoped = await GET(new Request(`${eventsUrl}?realmId=realm-1&year=1&season=Spring`), context);
     expect(scoped.status).toBe(200);
     expect((await scoped.json()).map(({ id }: { id: string }) => id).sort()).toEqual(['legacy', 'shared']);
+
+    authMocks.requireGameParticipant.mockResolvedValue({ isGm: false, realmId: null });
+    const unassigned = await GET(new Request(`${eventsUrl}?year=1&season=Spring`), context);
+    expect(unassigned.status).toBe(200);
+    expect((await unassigned.json()).map(({ id }: { id: string }) => id)).toEqual(['global']);
   });
 });
 
@@ -120,6 +126,19 @@ describe('POST /api/game/[gameId]/events', () => {
 
     expect(response.status).toBe(404);
     await expect(response.json()).resolves.toEqual({ error: 'Realm not found' });
+    expect(database.select().from(schema.turnEvents).all()).toEqual([]);
+  });
+
+  it('rejects malformed modifier data without creating an event', async () => {
+    const response = await POST(new Request(eventsUrl, {
+      method: 'POST',
+      body: JSON.stringify({
+        year: 1, season: 'Spring', description: 'Late harvest', audienceRealmIds: ['realm-1'],
+        modifiers: [{ turmoilSources: { amount: 2 } }],
+      }),
+    }), context);
+
+    expect(response.status).toBe(400);
     expect(database.select().from(schema.turnEvents).all()).toEqual([]);
   });
 

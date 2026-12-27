@@ -7,7 +7,8 @@ const mocks = vi.hoisted(() => ({
   getEconomyHistory: vi.fn(),
 }));
 
-vi.mock('@/lib/auth', () => ({
+vi.mock('@/lib/auth', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/auth')>(),
   resolveSessionFromCookies: mocks.resolveSessionFromCookies,
   requireRealmOwner: mocks.requireRealmOwner,
   isAuthError: mocks.isAuthError,
@@ -80,6 +81,19 @@ describe('GET /api/game/[gameId]/economy/history', () => {
       }],
     });
   });
+
+  it.each(['year=2.5', 'year= ', 'season=Monsoon', 'realmId=realm-1&realmId=realm-2'])(
+    'rejects an invalid history selector (%s)',
+    async (query) => {
+      mocks.resolveSessionFromCookies.mockResolvedValue({ role: 'player', gameId: 'game-1', realmId: 'realm-1' });
+      const response = await GET(
+        new Request(`http://localhost/api/game/game-1/economy/history?${query}`),
+        { params: Promise.resolve({ gameId: 'game-1' }) },
+      );
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ code: 'validation_error' });
+    },
+  );
 
   it('allows a GM to request another realm history', async () => {
     mocks.resolveSessionFromCookies.mockResolvedValue({

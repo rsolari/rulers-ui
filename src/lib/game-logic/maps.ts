@@ -25,6 +25,10 @@ const CURATED_MAP_DEFINITIONS: Record<string, CuratedMapDefinition> = {
 
 export const DEFAULT_CURATED_MAP_KEY = WORLD_V1_MAP_DEFINITION.key;
 
+export function isCuratedMapKey(key: string) {
+  return Object.hasOwn(CURATED_MAP_DEFINITIONS, key);
+}
+
 type MapWriteDatabase = Pick<typeof db, 'insert'>;
 type MapReadDatabase = typeof db;
 
@@ -108,13 +112,11 @@ export function validateCuratedMapDefinition(definition: CuratedMapDefinition) {
 }
 
 export function getCuratedMapDefinition(mapKey = DEFAULT_CURATED_MAP_KEY) {
-  const definition = CURATED_MAP_DEFINITIONS[mapKey];
-
-  if (!definition) {
+  if (!isCuratedMapKey(mapKey)) {
     throw new Error(`Unknown curated map key "${mapKey}".`);
   }
 
-  return validateCuratedMapDefinition(definition);
+  return validateCuratedMapDefinition(CURATED_MAP_DEFINITIONS[mapKey]);
 }
 
 function getCuratedMapTerritories(mapKey = DEFAULT_CURATED_MAP_KEY): CuratedMapTerritoryDefinition[] {

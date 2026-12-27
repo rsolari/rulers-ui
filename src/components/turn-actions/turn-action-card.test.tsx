@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { gmTurnActionPatchSchema, playerTurnActionPatchSchema } from '@/lib/turn-action-input';
 import { TurnActionCard } from './turn-action-card';
 import type { TurnActionRecord } from '@/types/game';
 
@@ -74,6 +75,47 @@ describe('TurnActionCard', () => {
     expect(screen.getByText('Revenue +1,500gc / season')).toBeInTheDocument();
     expect(screen.getByText('Turmoil +10')).toBeInTheDocument();
     expect(screen.getByText('Duration 1 year, expires Spring Y2')).toBeInTheDocument();
+  });
+
+  it('saves a player edit with a valid draft patch', () => {
+    const save = vi.fn<(_payload: unknown) => Promise<void>>(async () => {});
+    render(
+      <TurnActionCard
+        action={createAction({ status: 'draft' })}
+        editable
+        settlementOptions={[]}
+        onSave={save}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Prepare winter reserves' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    expect(playerTurnActionPatchSchema.parse(save.mock.calls[0]?.[0])).toMatchObject({
+      description: 'Prepare winter reserves', financialType: 'taxChange', taxType: 'Levy',
+    });
+  });
+
+  it('saves a GM resolution with the displayed outcome and event details', () => {
+    const save = vi.fn<(_payload: unknown) => Promise<void>>(async () => {});
+    render(
+      <TurnActionCard
+        action={createAction({ kind: 'political', financialType: null, taxType: null })}
+        settlementOptions={[]}
+        gmExecutable
+        onSave={save}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('Workflow Status'), { target: { value: 'resolved' } });
+    fireEvent.click(screen.getByRole('button', { name: '+ Event Details' }));
+    fireEvent.change(screen.getByLabelText('Event Title'), { target: { value: 'Trade pact' } });
+    fireEvent.change(screen.getByLabelText('Event Description'), { target: { value: 'The rulers signed an accord.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Resolution' }));
+
+    expect(gmTurnActionPatchSchema.parse(save.mock.calls[0]?.[0])).toMatchObject({
+      status: 'resolved', outcome: 'success', eventTitle: 'Trade pact', eventDescription: 'The rulers signed an accord.',
+    });
   });
 
   it('summarizes ship construction financial actions', () => {

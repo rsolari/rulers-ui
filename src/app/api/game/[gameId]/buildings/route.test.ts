@@ -73,7 +73,7 @@ describe('POST /api/game/[gameId]/buildings', () => {
     vi.clearAllMocks();
   });
 
-  it('uses the shared building validator/application service', async () => {
+  it('passes the selected G.O.S. to the shared building creation service', async () => {
     authMocks.requireGM.mockResolvedValue({ id: 'game-1' });
     actionMocks.createBuilding.mockResolvedValue({
       row: {
@@ -101,6 +101,7 @@ describe('POST /api/game/[gameId]/buildings', () => {
       body: JSON.stringify({
         settlementId: 'settlement-1',
         type: 'Fort',
+        chargeGosId: 'gos-1',
       }),
     }), {
       params: Promise.resolve({ gameId: 'game-1' }),
@@ -110,7 +111,7 @@ describe('POST /api/game/[gameId]/buildings', () => {
     expect(actionMocks.createBuilding).toHaveBeenCalledWith('game-1', {
       settlementId: 'settlement-1',
       type: 'Fort',
-    }, { chargeGosId: null });
+    }, { chargeGosId: 'gos-1' });
     expect(response.status).toBe(201);
     await expect(response.json()).resolves.toEqual({
       id: 'building-1',

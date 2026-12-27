@@ -453,28 +453,30 @@ export default function GOSPage() {
                 ))}
               </div>
 
-              <div className="pt-2 border-t border-card-border">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  leftIcon={expandedGosId === gos.id ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  onClick={() => void toggleAssets(gos.id)}
-                >
-                  {expandedGosId === gos.id ? 'Hide Assets' : 'View Assets & Income'}
-                </Button>
+              {(isGM || (role === 'player' && sessionRealmId === gos.realmId)) && (
+                <div className="pt-2 border-t border-card-border">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leftIcon={expandedGosId === gos.id ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    onClick={() => void toggleAssets(gos.id)}
+                  >
+                    {expandedGosId === gos.id ? 'Hide Assets' : 'View Assets & Income'}
+                  </Button>
 
-                {expandedGosId === gos.id && (
-                  <div className="mt-3 space-y-4">
-                    {assetsLoading ? (
-                      <LoadingState compact label="Loading assets..." />
-                    ) : assets ? (
-                      <GOSAssetsPanel assets={assets} />
-                    ) : (
-                      <EmptyState compact tone="danger" title="Assets failed to load" description="Try opening the asset panel again." />
-                    )}
-                  </div>
-                )}
-              </div>
+                  {expandedGosId === gos.id && (
+                    <div className="mt-3 space-y-4">
+                      {assetsLoading ? (
+                        <LoadingState compact label="Loading assets..." />
+                      ) : assets ? (
+                        <GOSAssetsPanel assets={assets} />
+                      ) : (
+                        <EmptyState compact tone="danger" title="Assets failed to load" description="Try opening the asset panel again." />
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
         ))}

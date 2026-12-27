@@ -1,4 +1,4 @@
-import { apiErrorResponse } from '@/lib/api-errors';
+import { handleApiError } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import {
@@ -7,15 +7,19 @@ import {
   fleets,
   guildsOrdersSocieties,
   industries,
+  realms,
   resourceSites,
   settlements,
   ships,
   territories,
   troops,
 } from '@/db/schema';
-import { eq } from 'drizzle-orm';
-import { requireOwnedRealmAccess } from '@/lib/auth';
+import { and, eq, isNull, or } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
+import { AuthError, requireGameParticipant } from '@/lib/auth';
 import { loadGuildIncomeDetailForGos } from '@/lib/gos-income';
+
+const buildingSettlementTerritory = alias(territories, 'building_settlement_territory');
 
 export async function GET(
   _request: Request,
@@ -24,15 +28,25 @@ export async function GET(
   try {
     const { gameId, gosId } = await params;
 
-    const gos = await db.select().from(guildsOrdersSocieties)
-      .where(eq(guildsOrdersSocieties.id, gosId))
+    const { isGm, realmId } = await requireGameParticipant(gameId);
+    const gos = await db.select({ ownerRealmId: guildsOrdersSocieties.ownerRealmId }).from(guildsOrdersSocieties)
+      .innerJoin(realms, eq(realms.id, guildsOrdersSocieties.ownerRealmId))
+      .where(and(eq(guildsOrdersSocieties.id, gosId), eq(realms.gameId, gameId)))
       .get();
 
     if (!gos) {
       return NextResponse.json({ error: 'GOS not found' }, { status: 404 });
     }
 
-    await requireOwnedRealmAccess(gameId, gos.ownerRealmId);
+    if (!isGm && realmId !== gos.ownerRealmId) {
+      throw new AuthError('Realm ownership required', 403);
+    }
+
+    const buildingInGame = and(
+      or(eq(territories.gameId, gameId), eq(buildingSettlementTerritory.gameId, gameId)),
+      or(isNull(buildings.territoryId), eq(territories.gameId, gameId)),
+      or(isNull(buildings.settlementId), eq(buildingSettlementTerritory.gameId, gameId)),
+    );
 
     const [
       ownedBuildings,
@@ -60,7 +74,8 @@ export async function GET(
         .from(buildings)
         .leftJoin(settlements, eq(buildings.settlementId, settlements.id))
         .leftJoin(territories, eq(buildings.territoryId, territories.id))
-        .where(eq(buildings.ownerGosId, gosId)),
+        .leftJoin(buildingSettlementTerritory, eq(buildingSettlementTerritory.id, settlements.territoryId))
+        .where(and(eq(buildings.ownerGosId, gosId), buildingInGame)),
       db.select({
         id: buildings.id,
         type: buildings.type,
@@ -70,14 +85,16 @@ export async function GET(
       })
         .from(buildings)
         .leftJoin(settlements, eq(buildings.settlementId, settlements.id))
-        .where(eq(buildings.allottedGosId, gosId)),
+        .leftJoin(territories, eq(buildings.territoryId, territories.id))
+        .leftJoin(buildingSettlementTerritory, eq(buildingSettlementTerritory.id, settlements.territoryId))
+        .where(and(eq(buildings.allottedGosId, gosId), buildingInGame)),
       db.select({
         id: resourceSites.id,
         resourceType: resourceSites.resourceType,
         rarity: resourceSites.rarity,
         territoryId: resourceSites.territoryId,
         territoryName: territories.name,
-        settlementId: resourceSites.settlementId,
+        settlementId: settlements.id,
         settlementName: settlements.name,
         industryId: industries.id,
         industryProduct: industries.outputProduct,
@@ -86,46 +103,52 @@ export async function GET(
         industryIsOperational: industries.isOperational,
       })
         .from(resourceSites)
-        .leftJoin(territories, eq(resourceSites.territoryId, territories.id))
-        .leftJoin(settlements, eq(resourceSites.settlementId, settlements.id))
+        .innerJoin(territories, eq(resourceSites.territoryId, territories.id))
+        .leftJoin(settlements, and(eq(resourceSites.settlementId, settlements.id), eq(settlements.territoryId, territories.id)))
         .leftJoin(industries, eq(industries.resourceSiteId, resourceSites.id))
-        .where(eq(resourceSites.ownerGosId, gosId)),
+        .where(and(eq(resourceSites.ownerGosId, gosId), eq(territories.gameId, gameId))),
       db.select({
         id: troops.id,
         type: troops.type,
         class: troops.class,
         armourType: troops.armourType,
         condition: troops.condition,
-        armyId: troops.armyId,
+        armyId: armies.id,
         recruitmentTurnsRemaining: troops.recruitmentTurnsRemaining,
       })
         .from(troops)
-        .where(eq(troops.gosId, gosId)),
+        .innerJoin(realms, eq(realms.id, troops.realmId))
+        .leftJoin(armies, and(eq(armies.id, troops.armyId), eq(armies.realmId, troops.realmId)))
+        .where(and(eq(troops.gosId, gosId), eq(realms.gameId, gameId))),
       db.select({
         id: armies.id,
         name: armies.name,
         realmId: armies.realmId,
       })
         .from(armies)
-        .where(eq(armies.gosId, gosId)),
+        .innerJoin(realms, eq(realms.id, armies.realmId))
+        .where(and(eq(armies.gosId, gosId), eq(realms.gameId, gameId))),
       db.select({
         id: ships.id,
         type: ships.type,
         class: ships.class,
         quality: ships.quality,
         condition: ships.condition,
-        fleetId: ships.fleetId,
+        fleetId: fleets.id,
         constructionTurnsRemaining: ships.constructionTurnsRemaining,
       })
         .from(ships)
-        .where(eq(ships.gosId, gosId)),
+        .innerJoin(realms, eq(realms.id, ships.realmId))
+        .leftJoin(fleets, and(eq(fleets.id, ships.fleetId), eq(fleets.realmId, ships.realmId)))
+        .where(and(eq(ships.gosId, gosId), eq(realms.gameId, gameId))),
       db.select({
         id: fleets.id,
         name: fleets.name,
         realmId: fleets.realmId,
       })
         .from(fleets)
-        .where(eq(fleets.gosId, gosId)),
+        .innerJoin(realms, eq(realms.id, fleets.realmId))
+        .where(and(eq(fleets.gosId, gosId), eq(realms.gameId, gameId))),
     ]);
 
     // Also fetch industries owned directly by the GOS
@@ -138,7 +161,9 @@ export async function GET(
       resourceSiteId: industries.resourceSiteId,
     })
       .from(industries)
-      .where(eq(industries.ownerGosId, gosId));
+      .innerJoin(resourceSites, eq(resourceSites.id, industries.resourceSiteId))
+      .innerJoin(territories, eq(territories.id, resourceSites.territoryId))
+      .where(and(eq(industries.ownerGosId, gosId), eq(territories.gameId, gameId)));
 
     const income = loadGuildIncomeDetailForGos(db, gameId, gosId);
 
@@ -154,8 +179,6 @@ export async function GET(
       income,
     });
   } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+    return handleApiError(error);
   }
 }

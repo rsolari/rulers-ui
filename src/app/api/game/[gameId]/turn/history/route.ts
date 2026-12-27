@@ -1,31 +1,19 @@
-import { apiErrorResponse } from '@/lib/api-errors';
 import { NextResponse } from 'next/server';
-import { requireOwnedRealmAccess, resolveSessionFromCookies } from '@/lib/auth';
+import { createRouteHandler } from '@/lib/route-handler';
 import { getTurnHistory } from '@/lib/turn-action-service';
+import { parseTurnQuery, realmQuerySchema, redactTurnReport, requireTurnRealm, requireTurnSession } from '../request';
 
-export async function GET(
-  request: Request,
-  { params }: { params: Promise<{ gameId: string }> },
-) {
-  try {
-    const { gameId } = await params;
-    const session = await resolveSessionFromCookies();
-    const url = new URL(request.url);
-    const requestedRealmId = url.searchParams.get('realmId');
-
-    if (session.gameId !== gameId || !session.role) {
-      return NextResponse.json({ error: 'Game access required' }, { status: 403 });
-    }
-
-    if (session.role === 'gm') {
-      return NextResponse.json(getTurnHistory(gameId, requestedRealmId ?? undefined));
-    }
-
-    const { realmId } = await requireOwnedRealmAccess(gameId, requestedRealmId);
-    return NextResponse.json(getTurnHistory(gameId, realmId));
-  } catch (error) {
-    const errorResponse = apiErrorResponse(error);
-    if (errorResponse) return errorResponse;
-    throw error;
+export const GET = createRouteHandler<{ gameId: string }>(async (request, { params: { gameId } }) => {
+  const session = await requireTurnSession(gameId);
+  const { realmId: requestedRealmId } = parseTurnQuery(request, realmQuerySchema);
+  if (session.role === 'gm' && requestedRealmId === undefined) {
+    return NextResponse.json(getTurnHistory(gameId));
   }
-}
+
+  const realmId = await requireTurnRealm(gameId, session, requestedRealmId);
+  const result = getTurnHistory(gameId, realmId);
+  if (session.role === 'player') {
+    for (const bundle of result.history) redactTurnReport(bundle);
+  }
+  return NextResponse.json(result);
+});

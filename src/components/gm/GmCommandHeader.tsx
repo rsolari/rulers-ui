@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import type { Ref } from 'react';
-import { Download, Map, RefreshCw } from 'lucide-react';
+import { Map, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CountPill, StatusPill } from '@/components/ui/status-pill';
 import { GAME_STATUS_LABELS } from '@/lib/game-status-labels';
@@ -91,19 +91,6 @@ function GmCommandHeader({
           <Link href={`/game/${gameId}/map`} className="w-full sm:w-auto">
             <Button className="w-full sm:w-auto" variant="outline" leftIcon={<Map className="h-4 w-4" />}>Map</Button>
           </Link>
-          <Button
-            variant="outline"
-            className="w-full sm:w-auto"
-            leftIcon={<Download className="h-4 w-4" />}
-            onClick={() => {
-              const anchor = document.createElement('a');
-              anchor.href = `/api/game/${gameId}/export`;
-              anchor.download = '';
-              anchor.click();
-            }}
-          >
-            Export Database
-          </Button>
         </div>
       </div>
     </header>

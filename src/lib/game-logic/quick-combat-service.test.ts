@@ -29,7 +29,6 @@ describe('createQuickCombatService.resolveArmyQuickCombat', () => {
       id: 'game-1',
       name: 'Combat Test',
       gmCode: 'gm-combat',
-      playerCode: 'player-combat',
     }).run();
 
     db.insert(schema.realms).values([
@@ -120,7 +119,6 @@ describe('createQuickCombatService.resolveArmyQuickCombat', () => {
       id: 'game-1',
       name: 'Combat Test',
       gmCode: 'gm-combat',
-      playerCode: 'player-combat',
     }).run();
 
     db.insert(schema.realms).values([

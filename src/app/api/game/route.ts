@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { db } from '@/db';
+import { eq } from 'drizzle-orm';
+import { writeTransaction } from '@/db';
 import { games } from '@/db/schema';
-import { generateGameCode, sessionCookieOptions } from '@/lib/auth';
+import { createSession, generateGameCode, sessionCookieName, sessionCookieOptions } from '@/lib/auth';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { v4 as uuid } from 'uuid';
 
@@ -15,32 +16,23 @@ export async function POST(request: Request) {
     const { name } = await parseJsonBody(request, createGameSchema);
 
     const id = uuid();
-    const gmCode = generateGameCode();
-    const playerCode = generateGameCode();
-
-    await db.insert(games).values({
-      id,
-      name,
-      gmCode,
-      playerCode,
-      initState: 'gm_world_setup',
-      gmSetupState: 'pending',
-      currentYear: 1,
-      currentSeason: 'Spring',
-      turnPhase: 'Submission',
+    const { gmCode, token } = writeTransaction((tx) => {
+      let gmCode: string;
+      do {
+        gmCode = generateGameCode('gm');
+      } while (tx.select({ id: games.id }).from(games).where(eq(games.gmCode, gmCode)).get());
+      tx.insert(games).values({ id, name, gmCode }).run();
+      return { gmCode, token: createSession({ role: 'gm', gameId: id }, tx) };
     });
 
     const response = NextResponse.json({
       id,
       name,
       gmCode,
-      playerCode,
       initState: 'gm_world_setup',
       gmSetupState: 'pending',
-    });
-    response.cookies.set('rulers-gm-code', gmCode, sessionCookieOptions);
-    response.cookies.set('rulers-game-id', id, sessionCookieOptions);
-    response.cookies.delete('rulers-claim-code');
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
+    response.cookies.set(sessionCookieName, token, sessionCookieOptions);
 
     return response;
   } catch (error) {

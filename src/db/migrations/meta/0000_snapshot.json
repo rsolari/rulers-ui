@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2cbcdf0a-dcd8-408d-8c27-97fa33e102b9",
+  "id": "5ed886e7-560e-4c8d-9aae-0e7242f55b9a",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "action_comments": {
@@ -386,6 +386,13 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "originating_action_id": {
+          "name": "originating_action_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -470,6 +477,19 @@
           "tableTo": "guilds_orders_societies",
           "columnsFrom": [
             "allotted_gos_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "buildings_originating_action_id_turn_actions_id_fk": {
+          "name": "buildings_originating_action_id_turn_actions_id_fk",
+          "tableFrom": "buildings",
+          "tableTo": "turn_actions",
+          "columnsFrom": [
+            "originating_action_id"
           ],
           "columnsTo": [
             "id"
@@ -3719,6 +3739,13 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "owner_gos_id": {
+          "name": "owner_gos_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -3805,6 +3832,19 @@
           "tableTo": "nobles",
           "columnsFrom": [
             "governing_noble_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "settlements_owner_gos_id_guilds_orders_societies_id_fk": {
+          "name": "settlements_owner_gos_id_guilds_orders_societies_id_fk",
+          "tableFrom": "settlements",
+          "tableTo": "guilds_orders_societies",
+          "columnsFrom": [
+            "owner_gos_id"
           ],
           "columnsTo": [
             "id"
@@ -3912,6 +3952,13 @@
           "notNull": true,
           "autoincrement": false,
           "default": 0
+        },
+        "originating_action_id": {
+          "name": "originating_action_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -3996,6 +4043,19 @@
           "tableTo": "settlements",
           "columnsFrom": [
             "construction_settlement_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "ships_originating_action_id_turn_actions_id_fk": {
+          "name": "ships_originating_action_id_turn_actions_id_fk",
+          "tableFrom": "ships",
+          "tableTo": "turn_actions",
+          "columnsFrom": [
+            "originating_action_id"
           ],
           "columnsTo": [
             "id"
@@ -4511,6 +4571,13 @@
           "notNull": true,
           "autoincrement": false,
           "default": 0
+        },
+        "originating_action_id": {
+          "name": "originating_action_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -4595,6 +4662,19 @@
           "tableTo": "settlements",
           "columnsFrom": [
             "recruitment_settlement_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "troops_originating_action_id_turn_actions_id_fk": {
+          "name": "troops_originating_action_id_turn_actions_id_fk",
+          "tableFrom": "troops",
+          "tableTo": "turn_actions",
+          "columnsFrom": [
+            "originating_action_id"
           ],
           "columnsTo": [
             "id"
@@ -4890,13 +4970,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "spawned_event_id": {
-          "name": "spawned_event_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -5082,22 +5155,84 @@
           ],
           "onDelete": "set null",
           "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "turn_event_audiences": {
+      "name": "turn_event_audiences",
+      "columns": {
+        "event_id": {
+          "name": "event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
         },
-        "turn_actions_spawned_event_id_turn_events_id_fk": {
-          "name": "turn_actions_spawned_event_id_turn_events_id_fk",
-          "tableFrom": "turn_actions",
+        "realm_id": {
+          "name": "realm_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "turn_event_audiences_realm_event_idx": {
+          "name": "turn_event_audiences_realm_event_idx",
+          "columns": [
+            "realm_id",
+            "event_id"
+          ],
+          "isUnique": false
+        },
+        "turn_event_audiences_event_idx": {
+          "name": "turn_event_audiences_event_idx",
+          "columns": [
+            "event_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "turn_event_audiences_event_id_turn_events_id_fk": {
+          "name": "turn_event_audiences_event_id_turn_events_id_fk",
+          "tableFrom": "turn_event_audiences",
           "tableTo": "turn_events",
           "columnsFrom": [
-            "spawned_event_id"
+            "event_id"
           ],
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "turn_event_audiences_realm_id_realms_id_fk": {
+          "name": "turn_event_audiences_realm_id_realms_id_fk",
+          "tableFrom": "turn_event_audiences",
+          "tableTo": "realms",
+          "columnsFrom": [
+            "realm_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "turn_event_audiences_pk": {
+          "columns": [
+            "event_id",
+            "realm_id"
+          ],
+          "name": "turn_event_audiences_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
@@ -5132,6 +5267,20 @@
           "notNull": true,
           "autoincrement": false
         },
+        "action_id": {
+          "name": "action_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "caused_by_realm_id": {
+          "name": "caused_by_realm_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "realm_id": {
           "name": "realm_id",
           "type": "text",
@@ -5151,6 +5300,42 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "rolls": {
+          "name": "rolls",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
+        },
+        "ability_used": {
+          "name": "ability_used",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "ability_modifier": {
+          "name": "ability_modifier",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "noble_id": {
+          "name": "noble_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         },
         "title": {
@@ -5249,6 +5434,32 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
+        "turn_events_action_id_turn_actions_id_fk": {
+          "name": "turn_events_action_id_turn_actions_id_fk",
+          "tableFrom": "turn_events",
+          "tableTo": "turn_actions",
+          "columnsFrom": [
+            "action_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "turn_events_caused_by_realm_id_realms_id_fk": {
+          "name": "turn_events_caused_by_realm_id_realms_id_fk",
+          "tableFrom": "turn_events",
+          "tableTo": "realms",
+          "columnsFrom": [
+            "caused_by_realm_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
         "turn_events_realm_id_realms_id_fk": {
           "name": "turn_events_realm_id_realms_id_fk",
           "tableFrom": "turn_events",
@@ -5260,6 +5471,19 @@
             "id"
           ],
           "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "turn_events_noble_id_nobles_id_fk": {
+          "name": "turn_events_noble_id_nobles_id_fk",
+          "tableFrom": "turn_events",
+          "tableTo": "nobles",
+          "columnsFrom": [
+            "noble_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
           "onUpdate": "no action"
         }
       },

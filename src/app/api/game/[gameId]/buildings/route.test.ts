@@ -37,7 +37,7 @@ import { DELETE, GET, PATCH, POST } from './route';
 
 function mockSelectWhereOnce(result: unknown) {
   const where = vi.fn().mockResolvedValue(result);
-  const from = vi.fn(() => ({ where }));
+  const from = vi.fn(() => ({ innerJoin: vi.fn(() => ({ where })), where }));
   dbMocks.select.mockReturnValueOnce({ from });
 }
 
@@ -110,7 +110,7 @@ describe('POST /api/game/[gameId]/buildings', () => {
     expect(actionMocks.createBuilding).toHaveBeenCalledWith('game-1', {
       settlementId: 'settlement-1',
       type: 'Fort',
-    });
+    }, { chargeGosId: null });
     expect(response.status).toBe(201);
     await expect(response.json()).resolves.toEqual({
       id: 'building-1',
@@ -168,8 +168,7 @@ describe('PATCH /api/game/[gameId]/buildings', () => {
   function mockSelectGetOnce(result: unknown) {
     const get = vi.fn().mockResolvedValue(result);
     const where = vi.fn(() => ({ get }));
-    const innerJoin = vi.fn(() => ({ where }));
-    const from = vi.fn(() => ({ where, innerJoin }));
+    const from = vi.fn(() => ({ innerJoin: vi.fn(() => ({ where })), where }));
     dbMocks.select.mockReturnValueOnce({ from });
   }
 
@@ -242,7 +241,7 @@ describe('PATCH /api/game/[gameId]/buildings', () => {
       settlementId: 'settlement-other',
       territoryId: null,
     });
-    mockSelectGetOnce({ realmId: 'realm-other', gameId: 'game-2' });
+    mockSelectGetOnce(undefined);
 
     const response = await PATCH(new Request('http://localhost/api/game/game-1/buildings', {
       method: 'PATCH',
@@ -263,7 +262,7 @@ describe('PATCH /api/game/[gameId]/buildings', () => {
       settlementId: null,
       territoryId: 'territory-other',
     });
-    mockSelectGetOnce({ realmId: 'realm-other', gameId: 'game-2' });
+    mockSelectGetOnce(undefined);
 
     const response = await DELETE(new Request('http://localhost/api/game/game-1/buildings', {
       method: 'DELETE',

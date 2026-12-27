@@ -17,16 +17,48 @@ import {
   type TurnActionResolutionRoll,
   type TurnActionStatus,
 } from '@/types/game';
-import { BUILDING_DEFS, LEVY_DURATION_SEASONS, SEASONS, TAX_RATES, TAX_TURMOIL, TROOP_DEFS } from '@/lib/game-logic/constants';
+import { BUILDING_DEFS, BUILDING_SIZE_DATA, LEVY_DURATION_SEASONS, SEASONS, SHIP_DEFS, TAX_RATES, TAX_TURMOIL, TROOP_DEFS } from '@/lib/game-logic/constants';
 import { ActionComments } from '@/components/turn-actions/action-comments';
 import { ActionKindBadge, ActionOutcomeBadge, ActionStatusBadge } from '@/components/turn-actions/action-status-badge';
+import { lookupLabel, type SelectOption } from '@/components/turn-actions/options';
 import { Badge } from '@/components/ui/badge';
+import { TogglePill } from '@/components/ui/toggle-pill';
 
-const BUILDING_OPTIONS = Object.keys(BUILDING_DEFS).map((value) => ({ value, label: value }));
-const TROOP_OPTIONS = Object.keys(TROOP_DEFS).map((value) => ({ value, label: value }));
+const BUILDING_OPTIONS = Object.entries(BUILDING_DEFS).map(([value, def]) => {
+  const sizeData = BUILDING_SIZE_DATA[def.size];
+  const prerequisiteLabel = def.prerequisites.length > 0
+    ? `, requires ${def.prerequisites.join(', ')}`
+    : '';
+
+  return {
+    value,
+    label: `${value} (${def.size}, ${sizeData.buildCost.toLocaleString()}gc, ${sizeData.buildTime} turn${sizeData.buildTime === 1 ? '' : 's'}${prerequisiteLabel})`,
+  };
+});
+const TROOP_OPTIONS = Object.entries(TROOP_DEFS).map(([value, def]) => {
+  const prerequisiteLabel = def.requires.length > 0
+    ? `, requires ${def.requires.join(', ')}`
+    : '';
+
+  return {
+    value,
+    label: `${value} (${def.class}, ${def.upkeep.toLocaleString()}gc/season${prerequisiteLabel})`,
+  };
+});
+const SHIP_OPTIONS = Object.entries(SHIP_DEFS).map(([value, def]) => {
+  const prerequisiteLabel = def.requires.length > 0
+    ? `, requires ${def.requires.join(', ')}`
+    : '';
+
+  return {
+    value,
+    label: `${value} (${def.class}, ${def.buildCost.toLocaleString()}gc, ${def.buildTime} turn${def.buildTime === 1 ? '' : 's'}${prerequisiteLabel})`,
+  };
+});
 const FINANCIAL_TYPE_OPTIONS = [
   { value: 'build', label: 'Build' },
   { value: 'recruit', label: 'Recruit' },
+  { value: 'constructShip', label: 'Construct Ship' },
   { value: 'demolish', label: 'Demolish' },
   { value: 'taxChange', label: 'Tax Change' },
   { value: 'spending', label: 'Spending' },
@@ -40,10 +72,12 @@ const OUTCOME_OPTIONS = [
   { value: 'failure', label: 'Failure' },
   { value: 'partial', label: 'Partial' },
   { value: 'void', label: 'Void' },
+  { value: 'informational', label: 'Informational' },
 ];
 const EXECUTION_STATUS_OPTIONS = [
   { value: 'submitted', label: 'Submitted' },
-  { value: 'executed', label: 'Executed' },
+  { value: 'pending', label: 'Pending' },
+  { value: 'resolved', label: 'Resolved' },
 ];
 const GOS_PREREQUISITES = new Set<GOSType>(['Guild', 'Order', 'Society']);
 
@@ -53,9 +87,9 @@ const DICE_SIDES = 6;
 
 interface TurnActionCardProps {
   action: TurnActionRecord;
-  settlementOptions: Array<{ value: string; label: string }>;
-  realmOptions?: Array<{ value: string; label: string }>;
-  nobleOptions?: Array<{ value: string; label: string }>;
+  settlementOptions: SelectOption[];
+  realmOptions?: SelectOption[];
+  nobleOptions?: SelectOption[];
   taxProjectionContext?: TaxProjectionContext | null;
   editable?: boolean;
   gmExecutable?: boolean;
@@ -85,6 +119,8 @@ function createDraftState(action: TurnActionRecord): TurnActionUpdateDto {
     financialType: action.financialType ?? undefined,
     buildingType: action.buildingType,
     troopType: action.troopType,
+    shipType: action.shipType,
+    fleetId: action.fleetId,
     settlementId: action.settlementId,
     territoryId: action.territoryId,
     material: action.material,
@@ -103,11 +139,6 @@ function createDraftState(action: TurnActionRecord): TurnActionUpdateDto {
     resolutionSummary: action.resolutionSummary,
     resolutionRolls: action.resolutionRolls,
   };
-}
-
-function lookupLabel(options: Array<{ value: string; label: string }>, value: string | null | undefined): string | null {
-  if (!value) return null;
-  return options.find((o) => o.value === value)?.label ?? value;
 }
 
 function getRequiredAllotmentType(buildingType: string | null | undefined): GOSType | null {
@@ -159,6 +190,22 @@ function getTaxImpact(taxType: TaxType | null | undefined, context: TaxProjectio
     turmoilDelta,
     expiresAt,
   };
+}
+
+function getBuildingBaseCost(buildingType: string | null | undefined) {
+  if (!buildingType || !(buildingType in BUILDING_DEFS)) return 0;
+  const def = BUILDING_DEFS[buildingType as keyof typeof BUILDING_DEFS];
+  return BUILDING_SIZE_DATA[def.size].buildCost;
+}
+
+function getTroopBaseCost(troopType: string | null | undefined) {
+  if (!troopType || !(troopType in TROOP_DEFS)) return 0;
+  return TROOP_DEFS[troopType as keyof typeof TROOP_DEFS].upkeep;
+}
+
+function getShipBaseCost(shipType: string | null | undefined) {
+  if (!shipType || !(shipType in SHIP_DEFS)) return 0;
+  return SHIP_DEFS[shipType as keyof typeof SHIP_DEFS].buildCost;
 }
 
 function TaxImpactBadges({
@@ -274,7 +321,6 @@ function ResolutionMetadata({
         <span className="text-sm font-semibold text-ink-500">Resolution</span>
         <ActionStatusBadge status={action.status} />
         <ActionOutcomeBadge outcome={action.outcome} />
-        {action.spawnedEventId ? <Badge variant="gold">Event Spawned</Badge> : null}
       </div>
       <DiceRollRows rolls={action.resolutionRolls} />
       {action.resolutionSummary ? (
@@ -292,9 +338,9 @@ function ReadOnlySummary({
   taxProjectionContext,
 }: {
   action: TurnActionRecord;
-  settlementOptions: Array<{ value: string; label: string }>;
-  realmOptions: Array<{ value: string; label: string }>;
-  nobleOptions: Array<{ value: string; label: string }>;
+  settlementOptions: SelectOption[];
+  realmOptions: SelectOption[];
+  nobleOptions: SelectOption[];
   taxProjectionContext?: TaxProjectionContext | null;
 }) {
   if (action.kind === 'political') {
@@ -404,6 +450,8 @@ export function TurnActionCard({
       financialType: value as TurnActionUpdateDto['financialType'],
       buildingType: value === 'build' || value === 'demolish' ? current.buildingType : null,
       troopType: value === 'recruit' ? current.troopType : null,
+      shipType: value === 'constructShip' ? current.shipType : null,
+      fleetId: value === 'constructShip' ? current.fleetId : null,
       territoryId: value === 'build' ? current.territoryId : null,
       material: value === 'build' ? current.material : null,
       wallSize: value === 'build' ? current.wallSize : null,
@@ -414,6 +462,15 @@ export function TurnActionCard({
       takesBuildingSlot: value === 'build' ? current.takesBuildingSlot : null,
       constructionTurns: value === 'build' ? current.constructionTurns : null,
       taxType: value === 'taxChange' ? current.taxType : null,
+      cost: value === 'build'
+        ? getBuildingBaseCost(current.buildingType)
+        : value === 'recruit'
+          ? getTroopBaseCost(current.troopType)
+          : value === 'constructShip'
+            ? getShipBaseCost(current.shipType)
+            : value === 'taxChange'
+              ? 0
+              : current.cost,
     }));
   }
 
@@ -428,6 +485,7 @@ export function TurnActionCard({
       ...current,
       buildingType: buildingType as TurnActionUpdateDto['buildingType'],
       allottedGosId: getDefaultAllottedGosId(buildingType),
+      cost: getBuildingBaseCost(buildingType),
     }));
   }
 
@@ -471,14 +529,14 @@ export function TurnActionCard({
                 {ACTION_WORDS.map((word) => {
                   const selected = (draft.actionWords ?? []).includes(word);
                   return (
-                    <Badge
+                    <TogglePill
                       key={word}
-                      variant={selected ? 'gold' : 'default'}
-                      className={editable ? 'cursor-pointer' : ''}
-                      onClick={() => editable && toggleActionWord(word)}
+                      selected={selected}
+                      disabled={!editable}
+                      onSelectedChange={() => toggleActionWord(word)}
                     >
                       {word}
-                    </Badge>
+                    </TogglePill>
                   );
                 })}
               </div>
@@ -589,6 +647,29 @@ export function TurnActionCard({
                   onChange={(event) => setDraft((current) => ({
                     ...current,
                     troopType: event.target.value as TurnActionUpdateDto['troopType'],
+                    cost: getTroopBaseCost(event.target.value),
+                  }))}
+                  disabled={!editable}
+                />
+                <Select
+                  label="Settlement"
+                  options={settlementOptions}
+                  value={draft.settlementId ?? ''}
+                  onChange={(event) => setDraft((current) => ({ ...current, settlementId: event.target.value }))}
+                  disabled={!editable}
+                />
+              </div>
+            ) : null}
+            {draft.financialType === 'constructShip' ? (
+              <div className="grid gap-3 md:grid-cols-2">
+                <Select
+                  label="Ship Type"
+                  options={SHIP_OPTIONS}
+                  value={draft.shipType ?? ''}
+                  onChange={(event) => setDraft((current) => ({
+                    ...current,
+                    shipType: event.target.value as TurnActionUpdateDto['shipType'],
+                    cost: getShipBaseCost(event.target.value),
                   }))}
                   disabled={!editable}
                 />
@@ -650,50 +731,29 @@ export function TurnActionCard({
               value={draft.resolutionSummary ?? ''}
               onChange={(event) => setDraft((current) => ({ ...current, resolutionSummary: event.target.value }))}
             />
-            {action.spawnedEventId ? (
-              <Badge variant="gold">Event Spawned</Badge>
-            ) : (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowEventForm((v) => !v)}
-                >
-                  {showEventForm ? 'Cancel Event' : '+ Spawn Event'}
-                </Button>
-                {showEventForm ? (
-                  <div className="space-y-2 rounded border border-dashed border-ink-200 bg-parchment-50/40 p-3">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">Spawn Event</p>
-                    <Input
-                      label="Event Title"
-                      value={eventDraft.title}
-                      onChange={(e) => setEventDraft((c) => ({ ...c, title: e.target.value }))}
-                    />
-                    <Textarea
-                      label="Event Description"
-                      rows={2}
-                      value={eventDraft.description}
-                      onChange={(e) => setEventDraft((c) => ({ ...c, description: e.target.value }))}
-                    />
-                    <div className="grid gap-3 md:grid-cols-2">
-                      <Input
-                        label="Treasury Delta"
-                        type="number"
-                        value={eventDraft.treasuryDelta}
-                        onChange={(e) => setEventDraft((c) => ({ ...c, treasuryDelta: Number(e.target.value) || 0 }))}
-                      />
-                      <Input
-                        label="Turmoil Amount"
-                        type="number"
-                        min={0}
-                        value={eventDraft.turmoilAmount}
-                        onChange={(e) => setEventDraft((c) => ({ ...c, turmoilAmount: Math.max(0, Number(e.target.value) || 0) }))}
-                      />
-                    </div>
-                  </div>
-                ) : null}
-              </>
-            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowEventForm((v) => !v)}
+            >
+              {showEventForm ? 'Cancel Event' : '+ Event Details'}
+            </Button>
+            {showEventForm ? (
+              <div className="space-y-2 rounded border border-dashed border-ink-200 bg-parchment-50/40 p-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">Resolution Event</p>
+                <Input
+                  label="Event Title"
+                  value={eventDraft.title}
+                  onChange={(e) => setEventDraft((c) => ({ ...c, title: e.target.value }))}
+                />
+                <Textarea
+                  label="Event Description"
+                  rows={2}
+                  value={eventDraft.description}
+                  onChange={(e) => setEventDraft((c) => ({ ...c, description: e.target.value }))}
+                />
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -718,7 +778,10 @@ export function TurnActionCard({
                       outcome: draft.outcome,
                       resolutionSummary: draft.resolutionSummary,
                       resolutionRolls: draft.resolutionRolls,
-                      ...(showEventForm && eventDraft.title.trim() ? { event: eventDraft } : {}),
+                      ...(showEventForm && eventDraft.title.trim() ? {
+                        eventTitle: eventDraft.title,
+                        eventDescription: eventDraft.description,
+                      } : {}),
                     };
                     void onSave(gmPayload);
                   } else {

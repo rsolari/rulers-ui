@@ -2,12 +2,11 @@
 
 import { useState, useEffect } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
-import Link from 'next/link';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useRole } from '@/hooks/use-role';
 import { TRADE_BONUS_PER_PRODUCT, MERCANTILE_TRADE_BONUS } from '@/lib/game-logic/constants';
-import type { Tradition } from '@/types/game';
+import type { GameTerritoryDto, RealmResponseDto, ResourceSiteDto } from '@/types/api';
 
 interface TradeRoute {
   id: string;
@@ -21,25 +20,6 @@ interface TradeRoute {
   protectedProducts: string;
 }
 
-interface Realm {
-  id: string;
-  name: string;
-  traditions: Tradition[];
-}
-
-interface Territory {
-  id: string;
-  name: string;
-  realmId: string | null;
-}
-
-interface ResourceSite {
-  id: string;
-  territoryId: string;
-  resourceType: string;
-  rarity: string;
-}
-
 export default function TradePage() {
   const params = useParams();
   const gameId = params.gameId as string;
@@ -49,9 +29,9 @@ export default function TradePage() {
   const isGmManaging = role === 'gm' && Boolean(gmRealmIdParam);
   const realmId = isGmManaging ? gmRealmIdParam : sessionRealmId;
   const [routes, setRoutes] = useState<TradeRoute[]>([]);
-  const [allRealms, setAllRealms] = useState<Realm[]>([]);
-  const [territories, setTerritories] = useState<Territory[]>([]);
-  const [resources, setResources] = useState<ResourceSite[]>([]);
+  const [allRealms, setAllRealms] = useState<RealmResponseDto[]>([]);
+  const [territories, setTerritories] = useState<GameTerritoryDto[]>([]);
+  const [resources, setResources] = useState<ResourceSiteDto[]>([]);
 
   useEffect(() => {
     fetch(`/api/game/${gameId}/trade-routes`).then(r => r.json()).then(setRoutes);
@@ -62,7 +42,7 @@ export default function TradePage() {
 
   const myRoutes = routes.filter(r => r.realm1Id === realmId || r.realm2Id === realmId);
   const myRealm = allRealms.find(r => r.id === realmId);
-  const hasMercantile = myRealm?.traditions.includes('Mercantile') ?? false;
+  const hasMercantile = myRealm !== undefined && 'traditions' in myRealm && myRealm.traditions.includes('Mercantile');
 
   function getRealmName(id: string) {
     return allRealms.find(r => r.id === id)?.name || 'Unknown';
@@ -88,9 +68,6 @@ export default function TradePage() {
 
   return (
     <main className="min-h-screen p-6 max-w-6xl mx-auto">
-      <nav className="mb-4 text-sm text-ink-300">
-        <Link href={`/game/${gameId}/realm${isGmManaging ? '?realmId=' + realmId : ''}`} className="hover:text-ink-100">← Realm</Link>
-      </nav>
       <h1 className="text-3xl font-bold mb-2">Trade & Resources</h1>
 
       <h2 className="text-xl font-heading font-semibold mt-6 mb-3">Resources</h2>

@@ -17,6 +17,7 @@ import { getAvailableSettlementHexId, getLandHexById } from '@/lib/game-logic/ma
 import { recomputeGameInitState } from '@/lib/game-init-state';
 import { assertNobleCanHoldExclusiveOffice } from '@/lib/game-logic/nobles';
 import { BUILDING_DEFS } from '@/lib/game-logic/constants';
+import { normalizeOptionalString } from '@/lib/request-parsing';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import type { SettlementKind, SettlementSize } from '@/types/game';
 
@@ -60,10 +61,6 @@ function normalizeSettlementKind(value: unknown): SettlementKind {
 
 function normalizeSettlementSize(value: unknown): SettlementSize {
   return parseSettlementSize(value) ?? 'Village';
-}
-
-function normalizeOptionalString(value: unknown) {
-  return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
 async function getGoverningNobleMap(
@@ -111,6 +108,19 @@ function attachBuildingsToSettlements(
       ))
       : [],
   }));
+}
+
+async function getSettlementInGame(gameId: string, settlementId: string) {
+  const row = await db.select({ settlement: settlements })
+    .from(settlements)
+    .innerJoin(territories, eq(settlements.territoryId, territories.id))
+    .where(and(
+      eq(settlements.id, settlementId),
+      eq(territories.gameId, gameId),
+    ))
+    .get();
+
+  return row?.settlement ?? null;
 }
 
 export async function GET(
@@ -370,23 +380,8 @@ export async function PATCH(
     }
     const settlementId = body.settlementId.trim();
 
-    const settlement = await db.select().from(settlements)
-      .where(eq(settlements.id, settlementId))
-      .get();
-
+    const settlement = await getSettlementInGame(gameId, settlementId);
     if (!settlement) {
-      return NextResponse.json({ error: 'Settlement not found' }, { status: 404 });
-    }
-
-    const territory = await db.select({ id: territories.id, gameId: territories.gameId })
-      .from(territories)
-      .where(and(
-        eq(territories.id, settlement.territoryId),
-        eq(territories.gameId, gameId),
-      ))
-      .get();
-
-    if (!territory) {
       return NextResponse.json({ error: 'Settlement not found' }, { status: 404 });
     }
 

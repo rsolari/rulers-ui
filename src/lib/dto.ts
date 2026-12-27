@@ -1,4 +1,6 @@
 import type { games, realms } from '@/db/schema';
+import type { GameDto, RealmResponseDto } from '@/types/api';
+import type { Season, TurmoilSource, TurnPhase } from '@/types/game';
 
 type GameRecord = typeof games.$inferSelect;
 type RealmRecord = typeof realms.$inferSelect;
@@ -6,7 +8,7 @@ type RealmRecord = typeof realms.$inferSelect;
 export interface RealmOverviewDto {
   projectedTurmoil: number | null;
   buildingTurmoilReduction: number;
-  turmoilBreakdown: unknown[];
+  turmoilBreakdown: TurmoilSource[];
   openTurmoilEventId: string | null;
   winterUnrestPending: boolean;
 }
@@ -17,24 +19,21 @@ export interface ToRealmDtoOptions {
   overview?: RealmOverviewDto | null;
 }
 
-export function toPublicGame(game: GameRecord, role: 'gm' | 'player' | null) {
-  if (role === 'gm') {
-    return game;
-  }
-
+export function toPublicGame(game: GameRecord, role: 'gm' | 'player' | null): GameDto {
   return {
     id: game.id,
     name: game.name,
     initState: game.initState,
     gmSetupState: game.gmSetupState,
     currentYear: game.currentYear,
-    currentSeason: game.currentSeason,
-    turnPhase: game.turnPhase,
+    currentSeason: game.currentSeason as Season,
+    turnPhase: game.turnPhase as TurnPhase,
     createdAt: game.createdAt,
+    ...(role === 'gm' ? { gmCode: game.gmCode } : {}),
   };
 }
 
-export function toRealmDto(realm: RealmRecord, options: ToRealmDtoOptions) {
+export function toRealmDto(realm: RealmRecord, options: ToRealmDtoOptions): RealmResponseDto {
   const capitalSettlementId = options.capitalSettlementId ?? null;
 
   if (options.canViewPrivate) {

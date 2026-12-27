@@ -48,11 +48,13 @@ CREATE TABLE `buildings` (
 	`owner_gos_id` text,
 	`allotted_gos_id` text,
 	`custom_definition_id` text,
+	`originating_action_id` text,
 	FOREIGN KEY (`settlement_id`) REFERENCES `settlements`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`territory_id`) REFERENCES `territories`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`hex_id`) REFERENCES `map_hexes`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`owner_gos_id`) REFERENCES `guilds_orders_societies`(`id`) ON UPDATE no action ON DELETE set null,
-	FOREIGN KEY (`allotted_gos_id`) REFERENCES `guilds_orders_societies`(`id`) ON UPDATE no action ON DELETE set null
+	FOREIGN KEY (`allotted_gos_id`) REFERENCES `guilds_orders_societies`(`id`) ON UPDATE no action ON DELETE set null,
+	FOREIGN KEY (`originating_action_id`) REFERENCES `turn_actions`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
 CREATE INDEX `buildings_settlement_idx` ON `buildings` (`settlement_id`);--> statement-breakpoint
@@ -475,10 +477,12 @@ CREATE TABLE `settlements` (
 	`size` text NOT NULL,
 	`is_capital` integer DEFAULT false NOT NULL,
 	`governing_noble_id` text,
+	`owner_gos_id` text,
 	FOREIGN KEY (`territory_id`) REFERENCES `territories`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`hex_id`) REFERENCES `map_hexes`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`realm_id`) REFERENCES `realms`(`id`) ON UPDATE no action ON DELETE set null,
-	FOREIGN KEY (`governing_noble_id`) REFERENCES `nobles`(`id`) ON UPDATE no action ON DELETE set null
+	FOREIGN KEY (`governing_noble_id`) REFERENCES `nobles`(`id`) ON UPDATE no action ON DELETE set null,
+	FOREIGN KEY (`owner_gos_id`) REFERENCES `guilds_orders_societies`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
 CREATE INDEX `settlements_territory_idx` ON `settlements` (`territory_id`);--> statement-breakpoint
@@ -500,11 +504,13 @@ CREATE TABLE `ships` (
 	`construction_year` integer,
 	`construction_season` text,
 	`construction_turns_remaining` integer DEFAULT 0 NOT NULL,
+	`originating_action_id` text,
 	FOREIGN KEY (`realm_id`) REFERENCES `realms`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`gos_id`) REFERENCES `guilds_orders_societies`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`fleet_id`) REFERENCES `fleets`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`garrison_settlement_id`) REFERENCES `settlements`(`id`) ON UPDATE no action ON DELETE set null,
-	FOREIGN KEY (`construction_settlement_id`) REFERENCES `settlements`(`id`) ON UPDATE no action ON DELETE set null
+	FOREIGN KEY (`construction_settlement_id`) REFERENCES `settlements`(`id`) ON UPDATE no action ON DELETE set null,
+	FOREIGN KEY (`originating_action_id`) REFERENCES `turn_actions`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
 CREATE INDEX `ships_realm_idx` ON `ships` (`realm_id`);--> statement-breakpoint
@@ -576,11 +582,13 @@ CREATE TABLE `troops` (
 	`recruitment_year` integer,
 	`recruitment_season` text,
 	`recruitment_turns_remaining` integer DEFAULT 0 NOT NULL,
+	`originating_action_id` text,
 	FOREIGN KEY (`realm_id`) REFERENCES `realms`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`gos_id`) REFERENCES `guilds_orders_societies`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`army_id`) REFERENCES `armies`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`garrison_settlement_id`) REFERENCES `settlements`(`id`) ON UPDATE no action ON DELETE set null,
-	FOREIGN KEY (`recruitment_settlement_id`) REFERENCES `settlements`(`id`) ON UPDATE no action ON DELETE set null
+	FOREIGN KEY (`recruitment_settlement_id`) REFERENCES `settlements`(`id`) ON UPDATE no action ON DELETE set null,
+	FOREIGN KEY (`originating_action_id`) REFERENCES `turn_actions`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
 CREATE INDEX `troops_realm_idx` ON `troops` (`realm_id`);--> statement-breakpoint
@@ -626,7 +634,6 @@ CREATE TABLE `turn_actions` (
 	`submitted_by` text,
 	`executed_at` integer,
 	`executed_by` text,
-	`spawned_event_id` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	FOREIGN KEY (`turn_report_id`) REFERENCES `turn_reports`(`id`) ON UPDATE no action ON DELETE cascade,
@@ -638,22 +645,38 @@ CREATE TABLE `turn_actions` (
 	FOREIGN KEY (`settlement_id`) REFERENCES `settlements`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`territory_id`) REFERENCES `territories`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`owner_gos_id`) REFERENCES `guilds_orders_societies`(`id`) ON UPDATE no action ON DELETE set null,
-	FOREIGN KEY (`allotted_gos_id`) REFERENCES `guilds_orders_societies`(`id`) ON UPDATE no action ON DELETE set null,
-	FOREIGN KEY (`spawned_event_id`) REFERENCES `turn_events`(`id`) ON UPDATE no action ON DELETE set null
+	FOREIGN KEY (`allotted_gos_id`) REFERENCES `guilds_orders_societies`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
 CREATE INDEX `turn_actions_turn_lookup_idx` ON `turn_actions` (`game_id`,`realm_id`,`year`,`season`);--> statement-breakpoint
 CREATE INDEX `turn_actions_turn_status_kind_idx` ON `turn_actions` (`game_id`,`year`,`season`,`status`,`kind`);--> statement-breakpoint
 CREATE INDEX `turn_actions_report_sort_idx` ON `turn_actions` (`turn_report_id`,`sort_order`);--> statement-breakpoint
 CREATE INDEX `turn_actions_realm_status_kind_idx` ON `turn_actions` (`realm_id`,`status`,`kind`);--> statement-breakpoint
+CREATE TABLE `turn_event_audiences` (
+	`event_id` text NOT NULL,
+	`realm_id` text NOT NULL,
+	PRIMARY KEY(`event_id`, `realm_id`),
+	FOREIGN KEY (`event_id`) REFERENCES `turn_events`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`realm_id`) REFERENCES `realms`(`id`) ON UPDATE no action ON DELETE no action
+);
+--> statement-breakpoint
+CREATE INDEX `turn_event_audiences_realm_event_idx` ON `turn_event_audiences` (`realm_id`,`event_id`);--> statement-breakpoint
+CREATE INDEX `turn_event_audiences_event_idx` ON `turn_event_audiences` (`event_id`);--> statement-breakpoint
 CREATE TABLE `turn_events` (
 	`id` text PRIMARY KEY NOT NULL,
 	`game_id` text NOT NULL,
 	`year` integer NOT NULL,
 	`season` text NOT NULL,
+	`action_id` text,
+	`caused_by_realm_id` text,
 	`realm_id` text,
 	`kind` text NOT NULL,
 	`status` text NOT NULL,
+	`outcome` text,
+	`rolls` text DEFAULT '[]' NOT NULL,
+	`ability_used` text,
+	`ability_modifier` integer,
+	`noble_id` text,
 	`title` text,
 	`description` text NOT NULL,
 	`payload` text DEFAULT '{}' NOT NULL,
@@ -663,7 +686,10 @@ CREATE TABLE `turn_events` (
 	`resolved_at` integer,
 	`resolved_by` text,
 	FOREIGN KEY (`game_id`) REFERENCES `games`(`id`) ON UPDATE no action ON DELETE cascade,
-	FOREIGN KEY (`realm_id`) REFERENCES `realms`(`id`) ON UPDATE no action ON DELETE set null
+	FOREIGN KEY (`action_id`) REFERENCES `turn_actions`(`id`) ON UPDATE no action ON DELETE set null,
+	FOREIGN KEY (`caused_by_realm_id`) REFERENCES `realms`(`id`) ON UPDATE no action ON DELETE set null,
+	FOREIGN KEY (`realm_id`) REFERENCES `realms`(`id`) ON UPDATE no action ON DELETE set null,
+	FOREIGN KEY (`noble_id`) REFERENCES `nobles`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
 CREATE INDEX `turn_events_game_turn_status_idx` ON `turn_events` (`game_id`,`year`,`season`,`status`);--> statement-breakpoint

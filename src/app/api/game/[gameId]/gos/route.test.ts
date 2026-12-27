@@ -105,6 +105,7 @@ describe('GOS realm membership', () => {
           { id: 'realm-1', name: 'Albion', isPrimary: true },
           { id: 'realm-2', name: 'Burgund', isPrimary: false },
         ],
+        isShared: true,
       }),
     ]);
 
@@ -205,5 +206,38 @@ describe('GOS realm membership', () => {
       expect.objectContaining({ id: 'gos-1', realmIds: ['realm-1', 'realm-2'] }),
       expect.objectContaining({ id: 'gos-2', monopolyProduct: 'Silk' }),
     ]));
+  });
+});
+
+describe('GOS monopoly products', () => {
+  it('rejects a monopoly on a non-Guild at creation or update', async () => {
+    const creation = await POST(gosRequest('POST', {
+      realmId: 'realm-1', name: 'Order of Cogs', type: 'Order', monopolyProduct: 'Iron',
+    }), context);
+    expect(creation.status).toBe(400);
+    const error = { error: 'Only Guilds can be assigned a monopoly product' };
+    await expect(creation.json()).resolves.toEqual(error);
+    expect(database.select().from(schema.guildsOrdersSocieties).all()).toEqual([]);
+
+    database.insert(schema.guildsOrdersSocieties).values({
+      id: 'gos-1', ownerRealmId: 'realm-1', name: 'Order of Cogs', type: 'Order',
+    }).run();
+    const update = await PATCH(gosRequest('PATCH', { gosId: 'gos-1', monopolyProduct: 'Iron' }), context);
+    expect(update.status).toBe(400);
+    await expect(update.json()).resolves.toEqual(error);
+    expect(database.select().from(schema.guildsOrdersSocieties).get()?.monopolyProduct).toBeNull();
+  });
+
+  it('clears an existing monopoly when changing a Guild to another type', async () => {
+    database.insert(schema.guildsOrdersSocieties).values({
+      id: 'gos-1', ownerRealmId: 'realm-1', name: 'Mercers Guild', type: 'Guild', monopolyProduct: 'Silk',
+    }).run();
+
+    const response = await PATCH(gosRequest('PATCH', { gosId: 'gos-1', type: 'Order' }), context);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ updated: true });
+    expect(database.select().from(schema.guildsOrdersSocieties).get()).toMatchObject({
+      type: 'Order', monopolyProduct: null,
+    });
   });
 });

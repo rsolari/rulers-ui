@@ -4,12 +4,14 @@ import { PlayerTurnReportPanel } from './player-turn-report-panel';
 import type { EconomyProjectionDto } from '@/lib/economy-dto';
 import type { CurrentTurnResponseDto, TurnHistoryEntry } from '@/types/game';
 
-function jsonResponse(body: unknown, init?: { ok?: boolean; status?: number }) {
+type JsonResponseMock = Pick<Response, 'ok' | 'status' | 'json'>;
+
+function jsonResponse(body: unknown, init?: { ok?: boolean; status?: number }): JsonResponseMock {
   return {
     ok: init?.ok ?? true,
     status: init?.status ?? 200,
     json: vi.fn().mockResolvedValue(body),
-  } as unknown as Response;
+  };
 }
 
 const currentTurn: CurrentTurnResponseDto = {
@@ -51,7 +53,7 @@ const history: { history: TurnHistoryEntry[] } = {
           year: 2,
           season: 'Spring',
           kind: 'financial',
-          status: 'executed',
+          status: 'resolved',
           outcome: 'success',
           sortOrder: 0,
           description: 'Raise a public theatre.',
@@ -77,7 +79,6 @@ const history: { history: TurnHistoryEntry[] } = {
           taxType: null,
           technicalKnowledgeKey: null,
           cost: 1500,
-          spawnedEventId: null,
           resolutionSummary: null,
           resolutionRolls: [],
           submittedAt: null,
@@ -96,7 +97,7 @@ const history: { history: TurnHistoryEntry[] } = {
           year: 2,
           season: 'Spring',
           kind: 'financial',
-          status: 'executed',
+          status: 'resolved',
           outcome: 'success',
           sortOrder: 1,
           description: 'Muster town militia.',
@@ -122,7 +123,6 @@ const history: { history: TurnHistoryEntry[] } = {
           taxType: null,
           technicalKnowledgeKey: null,
           cost: 250,
-          spawnedEventId: null,
           resolutionSummary: null,
           resolutionRolls: [],
           submittedAt: null,

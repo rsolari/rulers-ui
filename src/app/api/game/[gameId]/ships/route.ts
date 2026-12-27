@@ -8,24 +8,78 @@ import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { recomputeGameInitState } from '@/lib/game-init-state';
 import { createShipConstruction } from '@/lib/rules-action-service';
 
+async function getRealmInGame(gameId: string, realmId: string) {
+  return db.select({ id: realms.id })
+    .from(realms)
+    .where(and(
+      eq(realms.id, realmId),
+      eq(realms.gameId, gameId),
+    ))
+    .get();
+}
+
+async function getGarrisonSettlementInGame(gameId: string, settlementId: string) {
+  return db.select({
+    id: settlements.id,
+    kind: settlements.kind,
+    realmId: settlements.realmId,
+  })
+    .from(settlements)
+    .innerJoin(territories, eq(settlements.territoryId, territories.id))
+    .where(and(
+      eq(settlements.id, settlementId),
+      eq(territories.gameId, gameId),
+    ))
+    .get();
+}
+
+async function getFleetInGame(gameId: string, fleetId: string) {
+  return db.select({
+    id: fleets.id,
+    realmId: fleets.realmId,
+  })
+    .from(fleets)
+    .innerJoin(realms, eq(fleets.realmId, realms.id))
+    .where(and(
+      eq(fleets.id, fleetId),
+      eq(realms.gameId, gameId),
+    ))
+    .get();
+}
+
+async function getShipsInGame(gameId: string, shipIds: string[]) {
+  return db.select({
+    id: ships.id,
+    realmId: ships.realmId,
+  })
+    .from(ships)
+    .innerJoin(realms, eq(ships.realmId, realms.id))
+    .where(and(
+      inArray(ships.id, shipIds),
+      eq(realms.gameId, gameId),
+    ))
+    .all();
+}
+
 const SHIP_CONDITION_VALUES = ['Ready', 'Damaged', 'Routed', 'Sunk'] as const;
+const nonEmptyString = z.string().trim().min(1);
 
 const createShipSchema = z.object({
-  realmId: z.string().min(1).nullable().optional(),
-  type: z.string().min(1),
-  settlementId: z.string().min(1).nullable().optional(),
-  fleetId: z.string().min(1).nullable().optional(),
-  technicalKnowledgeKey: z.string().min(1).nullable().optional(),
+  realmId: nonEmptyString.nullable().optional(),
+  type: nonEmptyString,
+  settlementId: nonEmptyString.nullable().optional(),
+  fleetId: nonEmptyString.nullable().optional(),
+  technicalKnowledgeKey: nonEmptyString.nullable().optional(),
   instant: z.boolean().optional(),
   gmOverride: z.boolean().optional(),
 });
 
 const patchShipSchema = z.object({
-  shipIds: z.array(z.string().min(1)).optional(),
-  shipId: z.string().min(1).optional(),
-  garrisonSettlementId: z.string().min(1).nullable().optional(),
-  fleetId: z.string().min(1).nullable().optional(),
-  realmId: z.string().min(1).optional(),
+  shipIds: z.array(nonEmptyString).optional(),
+  shipId: nonEmptyString.optional(),
+  garrisonSettlementId: nonEmptyString.nullable().optional(),
+  fleetId: nonEmptyString.nullable().optional(),
+  realmId: nonEmptyString.optional(),
   condition: z.enum(SHIP_CONDITION_VALUES).optional(),
 });
 
@@ -41,18 +95,9 @@ export async function GET(
     const garrisonSettlementId = url.searchParams.get('garrisonSettlementId');
 
     if (garrisonSettlementId) {
-      const settlement = await db
-        .select({ id: settlements.id })
-        .from(settlements)
-        .innerJoin(territories, eq(settlements.territoryId, territories.id))
-        .where(and(
-          eq(settlements.id, garrisonSettlementId),
-          eq(territories.gameId, gameId),
-        ))
-        .get();
-
+      const settlement = await getGarrisonSettlementInGame(gameId, garrisonSettlementId);
       if (!settlement) {
-        return NextResponse.json({ error: 'Settlement not found' }, { status: 404 });
+        return NextResponse.json({ error: 'Garrison settlement not found' }, { status: 404 });
       }
 
       const list = await db.select().from(ships).where(eq(ships.garrisonSettlementId, garrisonSettlementId));
@@ -60,15 +105,7 @@ export async function GET(
     }
 
     if (realmId) {
-      const realm = await db
-        .select({ id: realms.id })
-        .from(realms)
-        .where(and(
-          eq(realms.id, realmId),
-          eq(realms.gameId, gameId),
-        ))
-        .get();
-
+      const realm = await getRealmInGame(gameId, realmId);
       if (!realm) {
         return NextResponse.json({ error: 'Realm not found' }, { status: 404 });
       }
@@ -89,32 +126,15 @@ export async function POST(
 ) {
   try {
     const { gameId } = await params;
-    const body = await parseJsonBody(request, createShipSchema);
-    const { realmId, session } = await requireOwnedRealmAccess(gameId, body.realmId);
+    const { realmId: requestedRealmId, gmOverride, ...input } = await parseJsonBody(request, createShipSchema);
+    const { realmId, session } = await requireOwnedRealmAccess(gameId, requestedRealmId);
     const isGm = session.role === 'gm' && session.gameId === gameId;
 
-    if (!isGm && (body.gmOverride !== undefined || body.instant !== undefined)) {
+    if (!isGm && (gmOverride !== undefined || input.instant !== undefined)) {
       throw new AuthError('Only the GM may set gmOverride or instant', 403);
     }
 
-    const input: {
-      realmId: string;
-      type: string;
-      settlementId?: string | null;
-      fleetId?: string | null;
-      technicalKnowledgeKey?: string | null;
-      instant?: boolean;
-    } = {
-      realmId,
-      type: body.type,
-    };
-
-    if (body.settlementId !== undefined) input.settlementId = body.settlementId;
-    if (body.fleetId !== undefined) input.fleetId = body.fleetId;
-    if (body.technicalKnowledgeKey !== undefined) input.technicalKnowledgeKey = body.technicalKnowledgeKey;
-    if (isGm && body.instant !== undefined) input.instant = body.instant;
-
-    const created = await createShipConstruction(gameId, input);
+    const created = await createShipConstruction(gameId, { ...input, realmId });
 
     await recomputeGameInitState(gameId);
 
@@ -138,40 +158,29 @@ export async function PATCH(
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    const body = await parseJsonBody(request, patchShipSchema);
-
-    const shipIds = Array.from(new Set(body.shipIds ?? (body.shipId ? [body.shipId] : [])));
+    const { shipIds: batch, shipId, garrisonSettlementId, fleetId, realmId: targetRealmId, condition } =
+      await parseJsonBody(request, patchShipSchema);
+    const shipIds = [...new Set([...(batch ?? []), ...(shipId ? [shipId] : [])])];
     if (shipIds.length === 0) {
       return NextResponse.json({ error: 'shipIds or shipId required' }, { status: 400 });
     }
 
-    const matchingShips = await db
-      .select({
-        id: ships.id,
-      })
-      .from(ships)
-      .innerJoin(realms, eq(ships.realmId, realms.id))
-      .where(and(
-        inArray(ships.id, shipIds),
-        eq(realms.gameId, gameId),
-      ));
-
-    if (matchingShips.length !== shipIds.length) {
-      return NextResponse.json({ error: 'Ship not found' }, { status: 404 });
+    const selectedShips = await getShipsInGame(gameId, shipIds);
+    if (selectedShips.length !== shipIds.length) {
+      return NextResponse.json({ error: 'One or more ships could not be found' }, { status: 404 });
     }
 
-    const updates: Record<string, unknown> = {};
-    if (body.garrisonSettlementId !== undefined) {
-      if (body.garrisonSettlementId) {
-        const settlement = await db
-          .select({ id: settlements.id, kind: settlements.kind })
-          .from(settlements)
-          .innerJoin(territories, eq(settlements.territoryId, territories.id))
-          .where(and(
-            eq(settlements.id, body.garrisonSettlementId),
-            eq(territories.gameId, gameId),
-          ))
-          .get();
+    const updates: Partial<typeof ships.$inferInsert> = {};
+    if (targetRealmId) {
+      if (!(await getRealmInGame(gameId, targetRealmId))) {
+        return NextResponse.json({ error: 'Realm not found' }, { status: 404 });
+      }
+      updates.realmId = targetRealmId;
+    }
+
+    if (garrisonSettlementId !== undefined) {
+      if (garrisonSettlementId !== null) {
+        const settlement = await getGarrisonSettlementInGame(gameId, garrisonSettlementId);
 
         if (!settlement) {
           return NextResponse.json({ error: 'Garrison settlement not found' }, { status: 404 });
@@ -180,48 +189,40 @@ export async function PATCH(
         if (settlement.kind === 'watchtower') {
           return NextResponse.json({ error: 'Watchtowers cannot hold a garrison' }, { status: 409 });
         }
-      }
 
-      updates.garrisonSettlementId = body.garrisonSettlementId;
-      updates.fleetId = null;
-    }
-    if (body.fleetId !== undefined) {
-      if (body.fleetId) {
-        const fleet = await db
-          .select({ id: fleets.id })
-          .from(fleets)
-          .innerJoin(realms, eq(fleets.realmId, realms.id))
-          .where(and(
-            eq(fleets.id, body.fleetId),
-            eq(realms.gameId, gameId),
-          ))
-          .get();
-
-        if (!fleet) {
-          return NextResponse.json({ error: 'Fleet not found' }, { status: 404 });
+        if (settlement.realmId) {
+          const garrisonRealmMismatch = targetRealmId
+            ? settlement.realmId !== targetRealmId
+            : selectedShips.some((ship) => ship.realmId !== settlement.realmId);
+          if (garrisonRealmMismatch) {
+            return NextResponse.json({ error: 'Garrison settlement must belong to the ship realm' }, { status: 409 });
+          }
         }
       }
 
-      updates.fleetId = body.fleetId;
-      updates.garrisonSettlementId = null;
+      updates.garrisonSettlementId = garrisonSettlementId;
+      updates.fleetId = null;
     }
-    if (body.realmId !== undefined) {
-      const targetRealm = await db
-        .select({ id: realms.id })
-        .from(realms)
-        .where(and(
-          eq(realms.id, body.realmId),
-          eq(realms.gameId, gameId),
-        ))
-        .get();
+    if (fleetId !== undefined) {
+      if (fleetId !== null) {
+        const fleet = await getFleetInGame(gameId, fleetId);
+        if (!fleet) {
+          return NextResponse.json({ error: 'Fleet not found' }, { status: 404 });
+        }
 
-      if (!targetRealm) {
-        return NextResponse.json({ error: 'Realm not found' }, { status: 404 });
+        if (targetRealmId && targetRealmId !== fleet.realmId) {
+          return NextResponse.json({ error: 'Fleet must belong to the target realm' }, { status: 409 });
+        }
+
+        if (!targetRealmId && selectedShips.some((ship) => ship.realmId !== fleet.realmId)) {
+          return NextResponse.json({ error: 'Fleet must belong to the ship realm' }, { status: 409 });
+        }
       }
 
-      updates.realmId = body.realmId;
+      updates.fleetId = fleetId;
+      updates.garrisonSettlementId = null;
     }
-    if (body.condition !== undefined) updates.condition = body.condition;
+    if (condition !== undefined) updates.condition = condition;
 
     if (Object.keys(updates).length > 0) {
       await db.update(ships)

@@ -1,13 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-class MockAuthError extends Error {
-  status: number;
-  constructor(message: string, status = 403) {
-    super(message);
-    this.status = status;
-  }
-}
-
 const authMocks = vi.hoisted(() => ({
   requireGM: vi.fn(),
   requireGameParticipant: vi.fn(),
@@ -36,7 +28,11 @@ const actionMocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({
   ...authMocks,
-  AuthError: MockAuthError,
+  AuthError: class extends Error {
+    constructor(message: string, readonly status = 403) {
+      super(message);
+    }
+  },
 }));
 vi.mock('@/lib/rules-action-service', () => actionMocks);
 vi.mock('@/db', () => ({

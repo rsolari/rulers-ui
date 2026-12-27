@@ -5,6 +5,7 @@ import { buildSystemPrompt } from '@/lib/rules-chat';
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const MODEL = 'google/gemini-2.5-flash';
 const MAX_TURNS = 40;
+const MAX_TOTAL_CHARS = 24_000;
 const UPSTREAM_TIMEOUT_MS = 30_000;
 
 const ChatMessageSchema = z.object({
@@ -13,7 +14,10 @@ const ChatMessageSchema = z.object({
 });
 
 const RulesChatRequestSchema = z.object({
-  messages: z.array(ChatMessageSchema).min(1).max(60),
+  messages: z.array(ChatMessageSchema).min(1).max(60).refine(
+    (messages) => messages.slice(-MAX_TURNS).reduce((total, message) => total + message.content.length, 0) <= MAX_TOTAL_CHARS,
+    'Conversation exceeds the rules advisor input limit',
+  ),
 });
 
 export async function POST(request: Request) {
@@ -40,7 +44,13 @@ export async function POST(request: Request) {
   }
 
   const trimmed = parsed.data.messages.slice(-MAX_TURNS);
-  const systemPrompt = buildSystemPrompt();
+  let systemPrompt: string;
+  try {
+    systemPrompt = buildSystemPrompt();
+  } catch (error) {
+    console.error('[rules-chat] Failed to build system prompt', error);
+    return Response.json({ error: 'Rules advisor failed to load rules content' }, { status: 500 });
+  }
 
   let openRouterResponse: Response;
   try {
@@ -59,24 +69,26 @@ export async function POST(request: Request) {
           ...trimmed,
         ],
       }),
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
     });
-  } catch {
-    return Response.json({ error: 'Rules advisor service error' }, { status: 502 });
+  } catch (error) {
+    console.error('[rules-chat] OpenRouter request failed', error);
+    return Response.json({ error: 'Rules advisor provider is unavailable' }, { status: 502 });
   }
 
   if (!openRouterResponse.ok || !openRouterResponse.body) {
+    console.error('[rules-chat] OpenRouter request failed', { status: openRouterResponse.status });
+    await openRouterResponse.body?.cancel();
     return Response.json({ error: 'Rules advisor service error' }, { status: 502 });
   }
 
-  const reader = openRouterResponse.body.getReader();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let buffer = '';
 
   const processLine = (
     rawLine: string,
-    controller: ReadableStreamDefaultController<Uint8Array>,
+    controller: TransformStreamDefaultController<Uint8Array>,
   ) => {
     const line = rawLine.trimEnd();
     if (!line.startsWith('data: ')) return;
@@ -94,30 +106,17 @@ export async function POST(request: Request) {
     }
   };
 
-  const readable = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      const { done, value } = await reader.read();
-      if (done) {
-        buffer += decoder.decode();
-        if (buffer.length > 0) {
-          for (const line of buffer.split('\n')) {
-            processLine(line, controller);
-          }
-          buffer = '';
-        }
-        controller.close();
-        return;
-      }
-
-      buffer += decoder.decode(value, { stream: true });
+  const readable = openRouterResponse.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      buffer += decoder.decode(chunk, { stream: true });
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        processLine(line, controller);
-      }
+      for (const line of lines) processLine(line, controller);
     },
-  });
+    flush(controller) {
+      processLine(buffer + decoder.decode(), controller);
+    },
+  }));
 
   return new Response(readable, {
     headers: {

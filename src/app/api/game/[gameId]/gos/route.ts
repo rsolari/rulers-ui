@@ -183,6 +183,13 @@ export async function POST(
       ? body.leaderId.trim()
       : null;
 
+    if (body.monopolyProduct && body.type !== 'Guild') {
+      return NextResponse.json(
+        { error: 'Only Guilds can be assigned a monopoly product' },
+        { status: 400 },
+      );
+    }
+
     if (leaderId) {
       const leader = await db.select().from(nobles)
         .where(eq(nobles.id, leaderId))
@@ -250,6 +257,8 @@ export async function PATCH(
     const gos = await db.select({
       id: guildsOrdersSocieties.id,
       ownerRealmId: guildsOrdersSocieties.ownerRealmId,
+      type: guildsOrdersSocieties.type,
+      monopolyProduct: guildsOrdersSocieties.monopolyProduct,
     })
       .from(guildsOrdersSocieties)
       .innerJoin(realms, eq(guildsOrdersSocieties.ownerRealmId, realms.id))
@@ -258,6 +267,13 @@ export async function PATCH(
 
     if (!gos) {
       return NextResponse.json({ error: 'GOS not found' }, { status: 404 });
+    }
+
+    if (body.monopolyProduct && (body.type ?? gos.type) !== 'Guild') {
+      return NextResponse.json(
+        { error: 'Only Guilds can be assigned a monopoly product' },
+        { status: 400 },
+      );
     }
 
     const affiliationRealmIds = body.realmIds?.filter((realmId) => realmId !== gos.ownerRealmId);
@@ -277,6 +293,10 @@ export async function PATCH(
     if (body.focus !== undefined) updates.focus = body.focus || null;
     if (body.treasury !== undefined) updates.treasury = body.treasury;
     if (body.monopolyProduct !== undefined) updates.monopolyProduct = body.monopolyProduct || null;
+    // If a Guild is being changed to another type, drop any existing monopoly.
+    if (body.type !== undefined && body.type !== 'Guild' && gos.monopolyProduct) {
+      updates.monopolyProduct = null;
+    }
     if (body.alcoveNames !== undefined) updates.alcoveNames = Array.isArray(body.alcoveNames) ? JSON.stringify(body.alcoveNames) : null;
     if (body.centreNames !== undefined) updates.centreNames = Array.isArray(body.centreNames) ? JSON.stringify(body.centreNames) : null;
     if (body.firstBuildingId !== undefined) updates.firstBuildingId = body.firstBuildingId || null;

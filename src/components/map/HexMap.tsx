@@ -9,6 +9,7 @@ import { HexTooltip } from '@/components/map/HexTooltip';
 import { MapLegend } from '@/components/map/MapLegend';
 import { RealmFlag } from '@/components/map/RealmFlag';
 import { SettlementMarker } from '@/components/map/SettlementMarker';
+import { terrainFill, TERRAIN_COLORS } from '@/components/map/terrain-colors';
 import { TerritoryLabel } from '@/components/map/TerritoryLabel';
 import type { GameMapData, HoveredHexData, MapHexData } from '@/components/map/types';
 import { computeTerritoryBorderSegments, computeViewBox, hexToPixel, hexVertices, type PixelPoint, type ViewBox } from '@/components/map/hex-utils';
@@ -31,19 +32,6 @@ const REALM_COLORS = [
   '#3f5f66',
   '#6a4f2d',
 ] as const;
-
-const TERRAIN_COLORS: Record<string, string> = {
-  plains: '#c8b870',
-  forest: '#5a7a4a',
-  hills: '#b8a070',
-  mountains: '#8a8078',
-  desert: '#d4b868',
-  swamp: '#6a7a58',
-  jungle: '#3a6a3a',
-  tundra: '#a8b0a8',
-  sea: '#5a7a9a',
-  lake: '#7a9ab0',
-};
 
 interface HexMapProps {
   data: GameMapData;
@@ -71,14 +59,6 @@ interface HexDetailData {
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
-}
-
-function terrainFill(hex: MapHexData) {
-  if (hex.hexKind === 'water') {
-    return hex.waterKind === 'lake' ? TERRAIN_COLORS.lake : TERRAIN_COLORS.sea;
-  }
-
-  return hex.terrainType ? TERRAIN_COLORS[hex.terrainType] ?? TERRAIN_COLORS.plains : TERRAIN_COLORS.plains;
 }
 
 function buildHoveredHex(

@@ -53,16 +53,16 @@ export async function GET(
 
     const [features, settlementList, armyList, fleetList] = await Promise.all([
       hexIds.length > 0
-        ? await db.select().from(mapHexFeatures).where(inArray(mapHexFeatures.hexId, hexIds))
+        ? db.select().from(mapHexFeatures).where(inArray(mapHexFeatures.hexId, hexIds))
         : [],
       territoryIds.length > 0
-        ? await db.select().from(settlements).where(inArray(settlements.territoryId, territoryIds))
+        ? db.select().from(settlements).where(inArray(settlements.territoryId, territoryIds))
         : [],
       realmIds.length > 0
-        ? await db.select().from(armies).where(inArray(armies.realmId, realmIds))
+        ? db.select().from(armies).where(inArray(armies.realmId, realmIds))
         : [],
       realmIds.length > 0
-        ? await db.select().from(fleets).where(inArray(fleets.realmId, realmIds))
+        ? db.select().from(fleets).where(inArray(fleets.realmId, realmIds))
         : [],
     ]);
 

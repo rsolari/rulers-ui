@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AuthError } from '@/lib/auth';
-import { getEconomyProjection } from '@/lib/economy-service';
+import { getEconomyProjection } from '@/server/services/economy-service';
 import { createRouteHandler } from '@/lib/route-handler';
 import { parseTurnQuery, realmQuerySchema, requireTurnRealm, requireTurnSession } from '../../turn/request';
 

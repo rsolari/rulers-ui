@@ -13,7 +13,7 @@ import {
   toSettlementOptions,
   type SelectOption,
 } from '@/components/turn-actions/options';
-import type { CurrentTurnResponseDto, ResolutionQueueItem, TurnActionRecord, TurnActionUpdateDto } from '@/types/game';
+import type { CurrentTurnResponseDto, ResolutionQueueItem, TurnActionRecord, TurnActionUpdateDto } from '@/types/turn';
 
 interface GmTurnReviewPanelProps {
   gameId: string;
@@ -123,6 +123,7 @@ export function GmTurnReviewPanel({ gameId }: GmTurnReviewPanelProps) {
   }
 
   async function advanceTurn() {
+    if (!currentTurn) return;
     setAdvancing(true);
     setError('');
 
@@ -132,8 +133,8 @@ export function GmTurnReviewPanel({ gameId }: GmTurnReviewPanelProps) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            expectedYear: currentTurn?.game.currentYear,
-            expectedSeason: currentTurn?.game.currentSeason,
+            expectedYear: currentTurn.game.currentYear,
+            expectedSeason: currentTurn.game.currentSeason,
           }),
         }),
       );
@@ -157,8 +158,10 @@ export function GmTurnReviewPanel({ gameId }: GmTurnReviewPanelProps) {
   }
 
   const realms = currentTurn?.realms ?? [];
-  const unsubmittedRealms = realms.filter((r) => !r.report || r.report.status !== 'submitted');
-  const allSubmitted = unsubmittedRealms.length === 0;
+  const unsubmittedRealms = realms.filter((realm) => !realm.report || realm.report.status === 'draft');
+  const unresolvedPolitics = resolutionQueue.filter(({ action }) =>
+    action?.kind === 'political' && (action.status === 'submitted' || action.status === 'pending'),
+  ).length;
 
   return (
     <Card className="mt-6">
@@ -190,12 +193,14 @@ export function GmTurnReviewPanel({ gameId }: GmTurnReviewPanelProps) {
                 </span>
               )}
             </div>
-            {advanceConfirm ? (
+            {unresolvedPolitics > 0 ? (
+              <p className="text-sm text-ink-400">
+                Resolve {unresolvedPolitics} political {unresolvedPolitics === 1 ? 'action' : 'actions'} before advancing.
+              </p>
+            ) : advanceConfirm ? (
               <div className="flex items-center gap-2">
                 <span className="text-sm text-ink-400">
-                  {allSubmitted
-                    ? 'Advance to next turn?'
-                    : 'Not all realms submitted. Advance anyway?'}
+                  Advance the season? Unsubmitted drafts will expire.
                 </span>
                 <Button variant="accent" size="sm" onClick={() => void advanceTurn()} disabled={advancing}>
                   {advancing ? 'Advancing...' : 'Confirm'}
@@ -217,7 +222,7 @@ export function GmTurnReviewPanel({ gameId }: GmTurnReviewPanelProps) {
           </CardHeader>
           <CardContent className="space-y-3">
             {resolutionQueue.length === 0 ? (
-              <p className="text-sm text-ink-300">No submitted actions or open events need resolution.</p>
+              <p className="text-sm text-ink-300">No actions or events need GM resolution. Submitted financial orders run when the season advances.</p>
             ) : (
               resolutionQueue.map((item) => {
                 const action = item.action;

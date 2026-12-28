@@ -58,7 +58,7 @@ const readinessMocks = vi.hoisted(() => ({
 
 vi.mock('@/db', () => ({ db: routeMocks.db }));
 vi.mock('@/lib/auth', () => authMocks);
-vi.mock('@/lib/game-init-state', () => readinessMocks);
+vi.mock('@/server/services/game-init-state', () => readinessMocks);
 
 import { GET } from './route';
 

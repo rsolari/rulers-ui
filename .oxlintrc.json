@@ -62,6 +62,14 @@
   },
   "overrides": [
     {
+      "files": ["src/domain/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": ["error", {
+          "patterns": ["@/db", "@/db/**", "@/server/**", "../db", "../db/**", "../server/**", "drizzle-orm", "drizzle-orm/**", "better-sqlite3", "uuid", "fs", "node:fs", "node:fs/**"]
+        }]
+      }
+    },
+    {
       "files": [
         "**/*.{js,jsx,mjs,ts,tsx,mts,cts}"
       ],

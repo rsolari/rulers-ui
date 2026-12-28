@@ -35,7 +35,6 @@ export function GameShellHeader({ shell, homeHref, pathname, onRefresh }: GameSh
               {game.name}
             </Link>
             <StatusPill tone={session.role === 'gm' ? 'info' : 'muted'}>{roleLabel}</StatusPill>
-            <StatusPill tone={game.turnPhase === 'Submission' ? 'active' : 'neutral'}>{game.turnPhase}</StatusPill>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold text-ink-400">
             <span>{game.currentSeason} Y{game.currentYear}</span>

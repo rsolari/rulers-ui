@@ -70,14 +70,14 @@ const authMocks = vi.hoisted(() => ({
   resolveSessionFromCookies: vi.fn(),
   requireOwnedRealmAccess: vi.fn(),
   requireRealmOwner: vi.fn(),
-  requireInitState: vi.fn(),
+  requireInitStateIn: vi.fn(),
   isAuthError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'status' in error),
 }));
 
 vi.mock('@/lib/auth', () => authMocks);
 
 const recomputeGameInitStateMock = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/game-init-state', () => ({
+vi.mock('@/server/services/game-init-state', () => ({
   recomputeGameInitState: recomputeGameInitStateMock,
 }));
 
@@ -169,8 +169,8 @@ describe('POST /api/game/[gameId]/ruler', () => {
       realmId: null,
     });
     authMocks.requireRealmOwner.mockResolvedValue({ id: 'realm-1' });
-    authMocks.requireInitState.mockResolvedValue({ id: 'game-1', initState: 'parallel_final_setup' });
-    recomputeGameInitStateMock.mockResolvedValue(null);
+    authMocks.requireInitStateIn.mockReturnValue({ id: 'game-1', initState: 'parallel_final_setup' });
+    recomputeGameInitStateMock.mockReturnValue(null);
   });
 
   it('returns 403 for unauthorized requests', async () => {
@@ -297,9 +297,9 @@ describe('POST /api/game/[gameId]/ruler', () => {
   });
 
   it('returns 403 when the game is outside the ruler setup window', async () => {
-    authMocks.requireInitState.mockRejectedValue(
-      Object.assign(new Error('Game must be in parallel_final_setup or ready_to_start'), { status: 403 }),
-    );
+    authMocks.requireInitStateIn.mockImplementationOnce(() => {
+      throw Object.assign(new Error('Game must be in parallel_final_setup or ready_to_start'), { status: 403 });
+    });
 
     const response = await POST(new Request('http://localhost/api/game/game-1/ruler', {
       method: 'POST',
@@ -320,7 +320,7 @@ describe('POST /api/game/[gameId]/ruler', () => {
     await expect(response.json()).resolves.toEqual({
       error: 'Game must be in parallel_final_setup or ready_to_start',
     });
-    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.operations).toEqual([]);
   });
 
   it('rejects duplicate rulers for the same realm', async () => {

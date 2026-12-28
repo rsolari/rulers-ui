@@ -1,5 +1,5 @@
-import type { EconomyRealmInput, EconomyTradeRouteInput } from '@/lib/game-logic/economy';
-import type { Season, TaxType } from '@/types/game';
+import type { EconomyRealmInput, EconomyTradeRouteInput } from '@/domain/economy';
+import type { Season, TaxType } from '@/domain/types';
 
 export function createEconomyRealmFixture(overrides?: Partial<EconomyRealmInput>): EconomyRealmInput {
   return {

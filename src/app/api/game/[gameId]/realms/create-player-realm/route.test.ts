@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildings,
-  games,
   industries,
   playerSlots,
   realms,
@@ -31,6 +30,7 @@ const mocks = vi.hoisted(() => {
   const select = vi.fn(() => ({ from: selectFrom }));
 
   const tx = {
+    select,
     insert: vi.fn((table: unknown) => ({
       values: (values: Record<string, unknown>) => ({
         run: () => {
@@ -50,7 +50,7 @@ const mocks = vi.hoisted(() => {
     })),
   };
 
-  const transaction = vi.fn((callback: (txArg: typeof tx) => void) => callback(tx));
+  const transaction = vi.fn((callback: (txArg: typeof tx) => unknown) => callback(tx));
 
   return {
     db: { select, transaction },
@@ -62,7 +62,7 @@ const mocks = vi.hoisted(() => {
 });
 
 const authMocks = vi.hoisted(() => ({
-  requireInitState: vi.fn(),
+  requireInitStateIn: vi.fn(),
   requirePlayerSlot: vi.fn(),
   isAuthError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'status' in error),
 }));
@@ -79,8 +79,8 @@ const uuidMock = vi.hoisted(() => vi.fn());
 
 vi.mock('@/db', () => ({ db: mocks.db }));
 vi.mock('@/lib/auth', () => authMocks);
-vi.mock('@/lib/game-init-state', () => gameInitStateMocks);
-vi.mock('@/lib/game-logic/maps', () => mapMocks);
+vi.mock('@/server/services/game-init-state', () => gameInitStateMocks);
+vi.mock('@/server/services/maps', () => mapMocks);
 vi.mock('uuid', () => ({ v4: uuidMock }));
 
 import { POST } from './route';
@@ -92,23 +92,20 @@ describe('POST /api/game/[gameId]/realms/create-player-realm', () => {
     uuidMock.mockReset();
     mocks.queryGetByTable.clear();
     mocks.queryAllByTable.clear();
-    authMocks.requireInitState.mockResolvedValue({ id: 'game-1', initState: 'parallel_final_setup' });
-    authMocks.requirePlayerSlot.mockResolvedValue({
-      id: 'slot-1',
-      territoryId: 'territory-1',
-      realmId: null,
+    authMocks.requireInitStateIn.mockReturnValue({
+      id: 'game-1',
+      initState: 'parallel_final_setup',
+      currentYear: 1,
+      currentSeason: 'Spring',
     });
+    authMocks.requirePlayerSlot.mockResolvedValue({ id: 'slot-1' });
+    mocks.queryGetByTable.set(playerSlots, { territoryId: 'territory-1', realmId: null });
     mocks.queryGetByTable.set(territories, {
       id: 'territory-1',
       gameId: 'game-1',
       name: 'Westreach',
       foodCapBase: 30,
       foodCapBonus: 0,
-    });
-    mocks.queryGetByTable.set(games, {
-      id: 'game-1',
-      currentYear: 1,
-      currentSeason: 'Spring',
     });
     mocks.queryAllByTable.set(realms, []);
     mocks.queryAllByTable.set(settlements, [
@@ -125,8 +122,8 @@ describe('POST /api/game/[gameId]/realms/create-player-realm', () => {
       { id: 'resource-4', territoryId: 'territory-1', settlementId: 'settlement-4', resourceType: 'Gold', rarity: 'Luxury' },
     ]);
     mocks.queryAllByTable.set(industries, []);
-    mapMocks.isSettlementHexAvailable.mockResolvedValue(true);
-    gameInitStateMocks.recomputeGameInitState.mockResolvedValue(undefined);
+    mapMocks.isSettlementHexAvailable.mockReturnValue(true);
+    gameInitStateMocks.recomputeGameInitState.mockReturnValue(undefined);
   });
 
   it('creates the capital city with stone walls and a gatehouse', async () => {
@@ -313,7 +310,6 @@ describe('POST /api/game/[gameId]/realms/create-player-realm', () => {
       },
     ]);
 
-    expect(gameInitStateMocks.recomputeGameInitState).toHaveBeenCalledWith('game-1');
     await expect(response.json()).resolves.toEqual({
       id: 'uuid-1',
       name: 'Aster',
@@ -374,7 +370,7 @@ describe('POST /api/game/[gameId]/realms/create-player-realm', () => {
   });
 
   it('rejects capitals on invalid or occupied hexes', async () => {
-    mapMocks.isSettlementHexAvailable.mockResolvedValue(false);
+    mapMocks.isSettlementHexAvailable.mockReturnValue(false);
 
     const response = await POST(new Request('http://localhost/api/game/game-1/realms/create-player-realm', {
       method: 'POST',

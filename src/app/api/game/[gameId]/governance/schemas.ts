@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SEASONS } from '@/lib/game-logic/constants';
+import { SEASONS } from '@/domain/constants';
 
 export const idSchema = z.string().trim().min(1);
 export const optionalIdSchema = idSchema.nullish();

@@ -4,7 +4,7 @@ import { db } from '@/db';
 import { settlements, realms, territories } from '@/db/schema';
 import { and, eq } from 'drizzle-orm';
 import { requireGameParticipant, requireGM, requireOwnedRealmAccess } from '@/lib/auth';
-import { assignSettlementGovernor } from '@/lib/game-logic/governance';
+import { assignSettlementGovernor } from '@/server/services/governance';
 
 import { officeAssignmentSchema, optionalIdSchema } from '../../../governance/schemas';
 

@@ -4,9 +4,9 @@ import { v4 as uuid } from 'uuid';
 import { z } from 'zod';
 import { db } from '@/db';
 import { armies, fleets, gosRealmMemberships, guildsOrdersSocieties, nobleFamilies, nobles, realms, settlements, territories } from '@/db/schema';
-import { recomputeGameInitState } from '@/lib/game-init-state';
-import { ESTATE_COSTS } from '@/lib/game-logic/constants';
-import { getDisplayEstateLevelsForRealm, getPaidEstateLevelsForRealm } from '@/lib/game-logic/governance';
+import { recomputeGameInitState } from '@/server/services/game-init-state';
+import { ESTATE_COSTS } from '@/domain/constants';
+import { getDisplayEstateLevelsForRealm, getPaidEstateLevelsForRealm } from '@/server/services/governance';
 import {
   generateNobleAge,
   generateNobleGender,
@@ -232,9 +232,10 @@ export async function POST(
       locationHexId: null,
     };
 
-    await db.insert(nobles).values(noble);
-
-    await recomputeGameInitState(gameId);
+    db.transaction((tx) => {
+      tx.insert(nobles).values(noble).run();
+      recomputeGameInitState(gameId, tx);
+    });
 
     return NextResponse.json({ noble });
   } catch (error) {

@@ -1,6 +1,5 @@
+import type { games } from '@/db/schema';
 import type {
-  GameInitState,
-  GMSetupState,
   BuildingLocationType,
   BuildingMaintenanceState,
   GovernanceState,
@@ -8,28 +7,21 @@ import type {
   PlayerSetupState,
   ResourceRarity,
   ResourceType,
-  Season,
   SettlementKind,
   SettlementSize,
   TaxType,
   TechnicalKnowledgeKey,
   Tradition,
   TurmoilSource,
-  TurnPhase,
-} from '@/types/game';
-import type { PlayerSetupChecklist } from '@/lib/game-init-state';
+} from '@/domain/types';
+import type { PlayerSetupChecklist } from '@/server/services/game-init-state';
 
-export interface GameDto {
-  id: string;
-  name: string;
-  initState: GameInitState;
-  gmSetupState: GMSetupState;
-  currentYear: number;
-  currentSeason: Season;
-  turnPhase: TurnPhase;
-  createdAt?: string | number | Date | null;
+export type GameDto = Pick<typeof games.$inferSelect,
+  'id' | 'name' | 'initState' | 'gmSetupState' | 'currentYear' | 'currentSeason'
+> & {
+  createdAt?: string | null;
   gmCode?: string;
-}
+};
 
 export interface PublicRealmDto {
   id: string;

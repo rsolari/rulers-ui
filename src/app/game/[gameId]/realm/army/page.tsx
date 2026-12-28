@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { Plus } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -14,8 +15,9 @@ import { Tabs } from '@/components/ui/tabs';
 import { useRole } from '@/hooks/use-role';
 import { getApiErrorMessage, requestJson } from '@/lib/api-client';
 import { readErrorMessage } from '@/lib/http';
-import { SHIP_DEFS, TROOP_DEFS } from '@/lib/game-logic/constants';
-import type { ShipType, TroopType } from '@/types/game';
+import { SHIP_DEFS, TRADED_RESOURCE_SURCHARGE, TROOP_DEFS } from '@/domain/constants';
+import { getRecruitmentUpkeep } from '@/domain/recruitment';
+import type { ShipType, TroopType, WaterZoneType } from '@/domain/types';
 
 interface ArmyGeneral {
   id: string;
@@ -43,7 +45,7 @@ interface Fleet {
   admiral: FleetAdmiral | null;
   locationTerritoryId: string;
   movementTurnsRemaining: number;
-  waterZoneType: string;
+  waterZoneType: WaterZoneType;
 }
 
 interface Troop {
@@ -159,11 +161,15 @@ async function fetchRealmNobles(gameId: string, realmId: string) {
 export default function ArmyPage() {
   const params = useParams();
   const gameId = params.gameId as string;
-  const { role, realmId: sessionRealmId, territoryId } = useRole();
+  const { role, realmId: sessionRealmId, territoryId, initState } = useRole();
   const searchParams = useSearchParams();
   const gmRealmIdParam = searchParams.get('realmId');
   const isGmManaging = role === 'gm' && Boolean(gmRealmIdParam);
   const realmId = isGmManaging ? gmRealmIdParam : sessionRealmId;
+  const queueTurnAction = role === 'player' && initState === 'active';
+  const canPlaceMilitaryOrders = isGmManaging || queueTurnAction || (role === 'player' && (
+    initState === 'parallel_final_setup' || initState === 'ready_to_start'
+  ));
 
   const [armies, setArmies] = useState<Army[]>([]);
   const [allTroops, setTroops] = useState<Troop[]>([]);
@@ -200,6 +206,7 @@ export default function ArmyPage() {
   const [isConstructingShip, setIsConstructingShip] = useState(false);
   const [recruitmentSettlementIdOverride, setRecruitmentSettlementIdOverride] = useState('');
   const [constructionSettlementIdOverride, setConstructionSettlementIdOverride] = useState('');
+  const [queuedOrder, setQueuedOrder] = useState('');
 
   async function refreshMilitaryState(currentGameId: string, currentRealmId: string) {
     const [armyData, fleetData, settlementData, nobleData] = await Promise.all([
@@ -271,6 +278,9 @@ export default function ArmyPage() {
     ?? troopRecruitmentOptions;
   const activeShipConstructionOptions = shipConstructionOptionsBySettlement[selectedConstructionSettlementId]
     ?? shipConstructionOptions;
+  const constructionFleet = fleets.find((fleet) => fleet.id === constructShipOpen);
+  const canJoinConstructionFleet = (type: ShipType) => !constructionFleet
+    || SHIP_DEFS[type].supportedZones.includes(constructionFleet.waterZoneType);
   const settlementById = new Map(settlements.map((settlement) => [settlement.id, settlement]));
 
   useEffect(() => {
@@ -401,6 +411,7 @@ export default function ArmyPage() {
   }
 
   async function recruitTroop() {
+    if (!canPlaceMilitaryOrders) return;
     if (!realmId || !selectedRecruitmentSettlementId) {
       setRecruitError('Choose a settlement before recruiting.');
       return;
@@ -408,32 +419,46 @@ export default function ArmyPage() {
 
     setIsRecruiting(true);
     setRecruitError('');
+    setQueuedOrder('');
+    const fallback = queueTurnAction ? 'Failed to queue recruitment' : 'Failed to recruit troop';
 
     try {
-      await requestJson<{ id: string }>(
-        `/api/game/${gameId}/troops`,
+      await requestJson(
+        `/api/game/${gameId}/${queueTurnAction ? 'turn/actions' : 'troops'}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+          body: JSON.stringify(queueTurnAction ? {
+            realmId,
+            kind: 'financial',
+            financialType: 'recruit',
+            troopType: selectedTroopType,
+            settlementId: selectedRecruitmentSettlementId,
+            cost: getRecruitmentUpkeep(selectedTroopType, selectedTroopRecruitmentOption?.usesTradeAccess ?? false),
+          } : {
             realmId,
             type: selectedTroopType,
             garrisonSettlementId: selectedRecruitmentSettlementId,
             recruitmentSettlementId: selectedRecruitmentSettlementId,
           }),
         },
-        'Failed to recruit troop',
+        fallback,
       );
-      await refreshMilitaryState(gameId, realmId);
+      if (queueTurnAction) {
+        setQueuedOrder('Recruitment draft added.');
+      } else {
+        await refreshMilitaryState(gameId, realmId);
+      }
       setRecruitOpen(false);
     } catch (error) {
-      setRecruitError(getApiErrorMessage(error, 'Failed to recruit troop'));
+      setRecruitError(getApiErrorMessage(error, fallback));
     } finally {
       setIsRecruiting(false);
     }
   }
 
   async function constructShip() {
+    if (!canPlaceMilitaryOrders) return;
     if (!realmId || !selectedConstructionSettlementId) {
       setConstructShipError('Choose a settlement before constructing a ship.');
       return;
@@ -441,26 +466,41 @@ export default function ArmyPage() {
 
     setIsConstructingShip(true);
     setConstructShipError('');
+    setQueuedOrder('');
+    const fallback = queueTurnAction ? 'Failed to queue ship construction' : 'Failed to construct ship';
+    const fleetId = constructionFleet?.id ?? null;
 
     try {
-      await requestJson<{ id: string }>(
-        `/api/game/${gameId}/ships`,
+      await requestJson(
+        `/api/game/${gameId}/${queueTurnAction ? 'turn/actions' : 'ships'}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+          body: JSON.stringify(queueTurnAction ? {
+            realmId,
+            kind: 'financial',
+            financialType: 'constructShip',
+            shipType: selectedShipType,
+            settlementId: selectedConstructionSettlementId,
+            fleetId,
+            cost: shipCost,
+          } : {
             realmId,
             type: selectedShipType,
             settlementId: selectedConstructionSettlementId,
-            fleetId: constructShipOpen === 'harbor' ? null : constructShipOpen,
+            fleetId,
           }),
         },
-        'Failed to construct ship',
+        fallback,
       );
-      await refreshMilitaryState(gameId, realmId);
+      if (queueTurnAction) {
+        setQueuedOrder('Ship construction draft added.');
+      } else {
+        await refreshMilitaryState(gameId, realmId);
+      }
       setConstructShipOpen(null);
     } catch (error) {
-      setConstructShipError(getApiErrorMessage(error, 'Failed to construct ship'));
+      setConstructShipError(getApiErrorMessage(error, fallback));
     } finally {
       setIsConstructingShip(false);
     }
@@ -483,16 +523,17 @@ export default function ArmyPage() {
 
   const shipOptions = Object.entries(SHIP_DEFS).map(([key, def]) => {
     const constructionOption = activeShipConstructionOptions.find((option) => option.type === key);
-    const requirementLabel = constructionOption?.canConstruct
-      ? constructionOption.usesTradeAccess ? ' via trade' : ''
-      : def.requires.length > 0
-        ? ` unavailable: requires ${def.requires.join(', ')}`
-        : ' unavailable';
+    const fleetCompatible = canJoinConstructionFleet(def.type);
+    const requirementLabel = !fleetCompatible
+      ? ` unavailable: incompatible with ${constructionFleet?.waterZoneType} fleets`
+      : constructionOption?.canConstruct
+        ? constructionOption.usesTradeAccess ? ' via trade' : ''
+        : ` unavailable: requires ${def.requires.join(', ')}`;
 
     return {
       value: key,
       label: `${key} (${def.class}, ${def.upkeep}/season)${requirementLabel}`,
-      disabled: constructionOption ? !constructionOption.canConstruct : false,
+      disabled: !constructionOption?.canConstruct || !fleetCompatible,
     };
   });
 
@@ -514,7 +555,11 @@ export default function ArmyPage() {
     (option) => option.type === selectedShipType,
   );
   const hasRecruitableTroops = activeTroopRecruitmentOptions.some((option) => option.canRecruit);
-  const hasConstructibleShips = activeShipConstructionOptions.some((option) => option.canConstruct);
+  const hasConstructibleShips = shipOptions.some((option) => !option.disabled);
+  const shipBaseCost = SHIP_DEFS[selectedShipType].buildCost;
+  const shipCost = selectedShipConstructionOption?.usesTradeAccess
+    ? Math.floor(shipBaseCost * (1 + TRADED_RESOURCE_SURCHARGE))
+    : shipBaseCost;
 
   const garrisonTroops = allTroops.filter((troop) => !troop.armyId);
   const availableArmyTroops = garrisonTroops.filter((troop) => troop.recruitmentTurnsRemaining === 0);
@@ -577,22 +622,25 @@ export default function ArmyPage() {
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle>Settlement Garrisons & Unassigned</CardTitle>
-            <Button
-              variant="outline"
-              size="sm"
-              leftIcon={<Plus className="h-4 w-4" />}
-              onClick={() => {
-                setRecruitError('');
-                setRecruitOpen(true);
-              }}
-            >
-              Recruit Troops
-            </Button>
+            {canPlaceMilitaryOrders ? (
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<Plus className="h-4 w-4" />}
+                onClick={() => {
+                  setRecruitError('');
+                  setRecruitOpen(true);
+                }}
+              >
+                {queueTurnAction ? 'Queue Recruitment' : 'Recruit Troops'}
+              </Button>
+            ) : null}
           </div>
         </CardHeader>
         <CardContent>
           <p className="mb-3 text-sm text-ink-300">
-            Recruitment adds new troops to a settlement garrison. Use Create Army to organize ready troops into the field.
+            {queueTurnAction ? 'Queue recruitment and submit it with your Turn Report. ' : ''}
+            Recruited troops join a settlement garrison. Use New Army to organize ready troops into the field.
           </p>
           <TroopList troops={garrisonTroops} />
         </CardContent>
@@ -664,16 +712,19 @@ export default function ArmyPage() {
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle>Harbor (Unassigned)</CardTitle>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setConstructShipError('');
-                setConstructShipOpen('harbor');
-              }}
-            >
-              + Construct Ship
-            </Button>
+            {canPlaceMilitaryOrders ? (
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<Plus className="h-4 w-4" />}
+                onClick={() => {
+                  setConstructShipError('');
+                  setConstructShipOpen('harbor');
+                }}
+              >
+                {queueTurnAction ? 'Queue Ship Construction' : 'Construct Ship'}
+              </Button>
+            ) : null}
           </div>
         </CardHeader>
         <CardContent>
@@ -701,16 +752,20 @@ export default function ArmyPage() {
                       <Badge variant="gold">Moving ({fleet.movementTurnsRemaining} turns)</Badge>
                     ) : null}
                     <Badge>{fleetShips.length} ships</Badge>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setConstructShipError('');
-                        setConstructShipOpen(fleet.id);
-                      }}
-                    >
-                      + Construct Ship
-                    </Button>
+                    {canPlaceMilitaryOrders ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        leftIcon={<Plus className="h-4 w-4" />}
+                        aria-label={`${queueTurnAction ? 'Queue Ship Construction' : 'Construct Ship'} for ${fleet.name}`}
+                        onClick={() => {
+                          setConstructShipError('');
+                          setConstructShipOpen(fleet.id);
+                        }}
+                      >
+                        {queueTurnAction ? 'Queue Ship Construction' : 'Construct Ship'}
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
               </CardHeader>
@@ -730,6 +785,11 @@ export default function ArmyPage() {
         <h1 className="text-3xl font-bold">Military Forces</h1>
         <p className="text-ink-300">Manage field armies, harbor squadrons, and open-water fleets.</p>
       </div>
+      {queuedOrder ? (
+        <p className="mb-4 text-sm text-green-700" role="status">
+          {queuedOrder} Review and submit it in the <Link className="underline" href={`/game/${gameId}/realm/report`}>Turn Report</Link>.
+        </p>
+      ) : null}
 
       <Tabs
         defaultTab="land"
@@ -879,11 +939,13 @@ export default function ArmyPage() {
         </Dialog>
       ) : null}
 
-      {recruitOpen ? (
+      {canPlaceMilitaryOrders && recruitOpen ? (
         <Dialog open onClose={() => setRecruitOpen(false)} size="lg">
-          <DialogTitle>Recruit Troop</DialogTitle>
+          <DialogTitle>{queueTurnAction ? 'Queue Recruitment' : 'Recruit Troop'}</DialogTitle>
           <DialogDescription>
-            Choose a settlement and recruitable troop type for the next garrison order.
+            {queueTurnAction
+              ? 'Choose a settlement and troop type. Submit the draft from your Turn Report.'
+              : 'Choose a settlement and troop type for the garrison.'}
           </DialogDescription>
           <DialogContent aria-busy={isRecruiting}>
             <Select
@@ -943,17 +1005,18 @@ export default function ArmyPage() {
               onClick={() => void recruitTroop()}
               disabled={!selectedRecruitmentSettlementId || !selectedTroopRecruitmentOption?.canRecruit || isRecruiting}
             >
-              {isRecruiting ? 'Recruiting...' : 'Recruit'}
+              {queueTurnAction ? (isRecruiting ? 'Queuing...' : 'Add to Turn') : (isRecruiting ? 'Recruiting...' : 'Recruit')}
             </Button>
           </DialogFooter>
         </Dialog>
       ) : null}
 
-      {constructShipOpen ? (
+      {canPlaceMilitaryOrders && constructShipOpen ? (
         <Dialog open onClose={() => setConstructShipOpen(null)} size="lg">
-          <DialogTitle>Construct Ship</DialogTitle>
+          <DialogTitle>{queueTurnAction ? 'Queue Ship Construction' : 'Construct Ship'}</DialogTitle>
           <DialogDescription>
-            Choose where to build the ship and review its cost, upkeep, and requirements.
+            {constructionFleet ? `Destination fleet: ${constructionFleet.name}. ` : 'Destination: unassigned harbor. '}
+            {queueTurnAction ? 'Submit the draft from your Turn Report.' : 'Choose where to construct the ship.'}
           </DialogDescription>
           <DialogContent aria-busy={isConstructingShip}>
             <Select
@@ -973,21 +1036,23 @@ export default function ArmyPage() {
             ) : null}
             {settlementOptions.length > 0 && !hasConstructibleShips ? (
               <p className="mt-3 text-sm text-ink-300">
-                No ships are currently constructible with this realm&apos;s available buildings.
+                No compatible ships can currently be built at this settlement.
               </p>
             ) : null}
             {SHIP_DEFS[selectedShipType] ? (
               <div className="mt-3 space-y-1 rounded p-3 text-sm medieval-border">
                 <p><strong>Class:</strong> {SHIP_DEFS[selectedShipType].class}</p>
                 <p><strong>Quality:</strong> {SHIP_DEFS[selectedShipType].quality}</p>
-                <p><strong>Build Cost:</strong> {SHIP_DEFS[selectedShipType].buildCost.toLocaleString()}gc</p>
+                <p><strong>{queueTurnAction ? 'Estimated Build Cost:' : 'Build Cost:'}</strong> {shipCost.toLocaleString()}gc</p>
                 <p><strong>Upkeep:</strong> {SHIP_DEFS[selectedShipType].upkeep.toLocaleString()}gc /season</p>
                 <p><strong>Build Time:</strong> {SHIP_DEFS[selectedShipType].buildTime} season(s)</p>
                 <p><strong>Zones:</strong> {SHIP_DEFS[selectedShipType].supportedZones.join(', ')}</p>
                 <p><strong>Bonus:</strong> {SHIP_DEFS[selectedShipType].bonus}</p>
                 <p><strong>Requires:</strong> {SHIP_DEFS[selectedShipType].requires.join(', ')}</p>
-                {selectedShipConstructionOption && !selectedShipConstructionOption.canConstruct ? (
-                  <p className="text-red-700"><strong>Status:</strong> Unavailable for this realm.</p>
+                {!canJoinConstructionFleet(selectedShipType) ? (
+                  <p className="text-red-700"><strong>Status:</strong> Incompatible with this fleet&apos;s water zone.</p>
+                ) : selectedShipConstructionOption && !selectedShipConstructionOption.canConstruct ? (
+                  <p className="text-red-700"><strong>Status:</strong> Unavailable at this settlement.</p>
                 ) : null}
                 {selectedShipConstructionOption?.usesTradeAccess ? (
                   <p><strong>Source:</strong> Available via traded building access.</p>
@@ -1009,9 +1074,9 @@ export default function ArmyPage() {
             <Button
               variant="accent"
               onClick={() => void constructShip()}
-              disabled={!selectedConstructionSettlementId || !selectedShipConstructionOption?.canConstruct || isConstructingShip}
+              disabled={!selectedConstructionSettlementId || !selectedShipConstructionOption?.canConstruct || !canJoinConstructionFleet(selectedShipType) || isConstructingShip}
             >
-              {isConstructingShip ? 'Constructing...' : 'Construct'}
+              {queueTurnAction ? (isConstructingShip ? 'Queuing...' : 'Add to Turn') : (isConstructingShip ? 'Constructing...' : 'Construct')}
             </Button>
           </DialogFooter>
         </Dialog>

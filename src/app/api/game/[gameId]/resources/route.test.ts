@@ -34,7 +34,8 @@ vi.mock('@/lib/auth', () => ({
     }
   },
 }));
-vi.mock('@/lib/rules-action-service', () => actionMocks);
+vi.mock('@/server/services/rules-trade', () => actionMocks);
+vi.mock('@/server/services/rules-context', () => actionMocks);
 vi.mock('@/db', () => ({
   db: {
     select: dbMocks.select,

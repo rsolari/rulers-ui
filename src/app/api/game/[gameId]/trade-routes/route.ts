@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireGM, requireGameParticipant } from '@/lib/auth';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
-import { createTradeRoute } from '@/lib/rules-action-service';
-import { getTradeRouteOverview } from '@/lib/economy-service';
+import { createTradeRoute } from '@/server/services/rules-trade';
+import { getTradeRouteOverview } from '@/server/services/economy-service';
 import { entityIdSchema } from '@/lib/world-input-schemas';
 
 const createTradeRouteSchema = z.strictObject({

@@ -37,7 +37,7 @@ vi.mock('@/lib/auth', () => {
   };
 });
 
-vi.mock('@/lib/game-init-state', () => ({
+vi.mock('@/server/services/game-init-state', () => ({
   recomputeGameInitState: vi.fn(),
 }));
 

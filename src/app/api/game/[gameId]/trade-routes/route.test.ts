@@ -20,8 +20,9 @@ const economyMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => authMocks);
-vi.mock('@/lib/rules-action-service', () => actionMocks);
-vi.mock('@/lib/economy-service', () => economyMocks);
+vi.mock('@/server/services/rules-trade', () => actionMocks);
+vi.mock('@/server/services/rules-context', () => actionMocks);
+vi.mock('@/server/services/economy-service', () => economyMocks);
 
 import { GET, POST } from './route';
 

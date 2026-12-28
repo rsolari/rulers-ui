@@ -1,8 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PlayerTurnReportPanel } from './player-turn-report-panel';
-import type { EconomyProjectionDto } from '@/lib/economy-dto';
-import type { CurrentTurnResponseDto, TurnHistoryEntry } from '@/types/game';
+import type { EconomyProjectionDto } from '@/types/economy';
+import type { CurrentTurnResponseDto, TurnHistoryEntry } from '@/types/turn';
 
 type JsonResponseMock = Pick<Response, 'ok' | 'status' | 'json'>;
 
@@ -19,7 +19,6 @@ const currentTurn: CurrentTurnResponseDto = {
     id: 'game-1',
     currentYear: 2,
     currentSeason: 'Summer',
-    turnPhase: 'Submission',
   },
   realm: {
     realmId: 'realm-1',

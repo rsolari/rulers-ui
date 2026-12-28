@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import type { DatabaseExecutor } from '@/db';
 import { armies, fleets, gosRealmMemberships, guildsOrdersSocieties, realms, settlements, territories } from '@/db/schema';
-import { GovernanceError, requireRealm } from '@/lib/game-logic/nobles';
+import { GovernanceError, requireRealm } from '@/server/services/nobles';
 
 export function validateOfficeReferences(database: DatabaseExecutor, input: {
   gameId: string;

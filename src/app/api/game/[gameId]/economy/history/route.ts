@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getEconomyHistory } from '@/lib/economy-service';
+import { getEconomyHistory } from '@/server/services/economy-service';
 import { createRouteHandler } from '@/lib/route-handler';
 import { turnSeasonSchema } from '@/lib/turn-action-input';
 import { parseTurnQuery, realmQuerySchema, requireTurnRealm, requireTurnSession } from '../../turn/request';

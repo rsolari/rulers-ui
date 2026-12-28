@@ -54,7 +54,6 @@ function GmCommandHeader({
           )}
           <StatusPill tone="active">Status: {GAME_STATUS_LABELS[game.initState]}</StatusPill>
           <StatusPill tone="neutral">Year {game.currentYear}, {game.currentSeason}</StatusPill>
-          <StatusPill tone="info">Turn: {game.turnPhase}</StatusPill>
         </div>
       </div>
 

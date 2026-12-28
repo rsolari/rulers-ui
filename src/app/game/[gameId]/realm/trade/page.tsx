@@ -5,7 +5,7 @@ import { useParams, useSearchParams } from 'next/navigation';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useRole } from '@/hooks/use-role';
-import { TRADE_BONUS_PER_PRODUCT, MERCANTILE_TRADE_BONUS } from '@/lib/game-logic/constants';
+import { TRADE_BONUS_PER_PRODUCT, MERCANTILE_TRADE_BONUS } from '@/domain/constants';
 import type { GameTerritoryDto, RealmResponseDto, ResourceSiteDto } from '@/types/api';
 
 interface TradeRoute {

@@ -1,4 +1,4 @@
-import type { GOSType } from '@/types/game';
+import type { GOSType } from '@/domain/types';
 
 export interface SelectOption {
   value: string;

@@ -1,4 +1,4 @@
-import type { ActionAuthorRole } from '@/types/game';
+import type { ActionAuthorRole } from '@/domain/types';
 
 export function getTurnActorLabel(role: ActionAuthorRole, displayName?: string | null) {
   if (role === 'gm') return 'GM';

@@ -4,7 +4,7 @@ import { db } from '@/db';
 import { playerSlots, realms, territories } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { requireGM } from '@/lib/auth';
-import { getGameSetupReadiness } from '@/lib/game-init-state';
+import { getGameSetupReadiness } from '@/server/services/game-init-state';
 
 export async function GET(
   _request: Request,

@@ -24,7 +24,8 @@ const dbMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => authMocks);
-vi.mock('@/lib/rules-action-service', () => actionMocks);
+vi.mock('@/server/services/rules-buildings', () => actionMocks);
+vi.mock('@/server/services/rules-context', () => actionMocks);
 vi.mock('@/db', () => ({
   db: {
     select: dbMocks.select,

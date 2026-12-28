@@ -1,6 +1,6 @@
 import type { TerritoryMapData } from '@/lib/maps/territory-map';
-import type { GovernmentType, ResourceRarity, ResourceType, SettlementSize, Tradition } from '@/types/game';
-import type { TerritoryType } from '@/lib/game-logic/map-generation';
+import type { GovernmentType, ResourceRarity, ResourceType, SettlementSize, Tradition } from '@/domain/types';
+import type { TerritoryType } from '@/domain/map-generation';
 
 export type SetupStep = 'territories' | 'map' | 'assignments' | 'review';
 export type OwnerKind = 'player' | 'npc' | 'neutral';

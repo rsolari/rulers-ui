@@ -5,7 +5,7 @@ import type { DB } from '@/db';
 import { migrateDatabase } from '@/db/migrate';
 import * as schema from '@/db/schema';
 import { createSession, sessionCookieName } from '@/lib/auth';
-import { getGameSetupReadiness } from '@/lib/game-init-state';
+import { getGameSetupReadiness } from '@/server/services/game-init-state';
 import { GET, PATCH, POST } from './route';
 
 const requestCookies = vi.hoisted(() => new Map<string, string>());

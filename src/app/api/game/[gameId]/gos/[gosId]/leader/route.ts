@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import { db } from '@/db';
 import { guildsOrdersSocieties, realms } from '@/db/schema';
 import { requireGameParticipant, requireOwnedRealmAccess } from '@/lib/auth';
-import { assignGosLeader } from '@/lib/game-logic/governance';
+import { assignGosLeader } from '@/server/services/governance';
 
 import { officeAssignmentSchema } from '../../../governance/schemas';
 

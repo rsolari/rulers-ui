@@ -72,6 +72,8 @@ After editing `src/db/schema.ts`, run `npx drizzle-kit generate` and check in th
 
 Database backups are an operator task, not a GM permission: one SQLite file can contain multiple campaigns. To back up a running local instance, use SQLite's online backup command with the active database path (for example, `sqlite3 data/rulers.db ".backup data/rulers-backup.db"`). Keep backups private.
 
+During active play, players queue construction and recruitment in their turn report. Submitting locks the orders; it does not spend funds or create assets. Financial orders execute when the GM advances the season. The GM must resolve submitted political actions first. Orders left in draft expire with the old season, and rejected financial orders record the reason in turn history.
+
 ## Current Product Shape
 
 - Landing page to create a game or join by code

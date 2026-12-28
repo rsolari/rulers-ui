@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createRouteHandler } from '@/lib/route-handler';
-import { getCurrentTurn } from '@/lib/turn-action-service';
+import { getCurrentTurn } from '@/server/services/turn-action-service';
 import { parseTurnQuery, realmQuerySchema, redactTurnReport, requireTurnRealm, requireTurnSession } from './request';
 
 export const GET = createRouteHandler<{ gameId: string }>(async (request, { params: { gameId } }) => {

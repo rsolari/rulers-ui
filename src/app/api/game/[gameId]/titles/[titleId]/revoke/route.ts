@@ -4,7 +4,7 @@ import { db } from '@/db';
 import { nobleTitles, realms } from '@/db/schema';
 import { requireGM } from '@/lib/auth';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
-import { createGovernanceEvent, GovernanceError } from '@/lib/game-logic/nobles';
+import { createGovernanceEvent, GovernanceError } from '@/server/services/nobles';
 import { datedNotesSchema } from '../../../governance/schemas';
 
 export async function POST(

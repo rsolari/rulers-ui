@@ -2,8 +2,8 @@ import { countSuccesses, rollD10, rollDice } from './dice';
 import {
   PERSONALITY_TABLE, RELATIONSHIP_TABLE, BELIEF_TABLE,
   VALUED_OBJECT_TABLE, VALUED_PERSON_TABLE, GREATEST_DESIRE_TABLE,
-} from './game-logic/constants';
-import type { AgeCategory, Gender } from '@/types/game';
+} from '@/domain/constants';
+import type { AgeCategory, Gender } from '@/domain/types';
 
 function pickFromTable<T>(table: T[]): T {
   const roll = rollD10(1)[0];

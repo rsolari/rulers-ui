@@ -3,7 +3,7 @@ import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { requireGM } from '@/lib/auth';
-import { createGovernanceEvent, grantTitle, requireRealmNoble } from '@/lib/game-logic/nobles';
+import { createGovernanceEvent, grantTitle, requireRealmNoble } from '@/server/services/nobles';
 import { datedNotesSchema, idSchema, officeReferencesSchema } from '../governance/schemas';
 import { validateOfficeReferences } from '../governance/references';
 

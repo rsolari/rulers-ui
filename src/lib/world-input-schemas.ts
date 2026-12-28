@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { RESOURCE_RARITY, TRADITION_DEFS } from '@/lib/game-logic/constants';
-import type { ResourceType, Tradition } from '@/types/game';
+import { RESOURCE_RARITY, TRADITION_DEFS } from '@/domain/constants';
+import type { ResourceType, Tradition } from '@/domain/types';
 
 export const entityIdSchema = z.string().trim().min(1);
 export const settlementSizeSchema = z.enum(['Village', 'Town', 'City']);

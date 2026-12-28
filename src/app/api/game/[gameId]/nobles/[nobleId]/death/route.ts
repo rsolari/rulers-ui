@@ -3,7 +3,7 @@ import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { requireGM } from '@/lib/auth';
-import { recordNobleDeath } from '@/lib/game-logic/governance';
+import { recordNobleDeath } from '@/server/services/governance';
 
 import { datedNotesSchema } from '../../../governance/schemas';
 

@@ -1,5 +1,5 @@
-import { SEASONS } from '@/lib/game-logic/constants';
-import type { Season, TurmoilSource } from '@/types/game';
+import { compareTurns, countRemainingSeasons } from '@/domain/constants';
+import type { Season, TurmoilSource } from '@/domain/types';
 
 export interface GOSUnrestState {
   id: string;
@@ -13,20 +13,6 @@ export interface GOSUnrestState {
   expiresYear: number | null;
   expiresSeason: Season | null;
   resolvedAt: Date | null;
-}
-
-function compareTurns(yearA: number, seasonA: Season, yearB: number, seasonB: Season) {
-  if (yearA !== yearB) {
-    return yearA - yearB;
-  }
-
-  return SEASONS.indexOf(seasonA) - SEASONS.indexOf(seasonB);
-}
-
-function countRemainingSeasons(currentYear: number, currentSeason: Season, expiresYear: number, expiresSeason: Season) {
-  const currentIndex = currentYear * SEASONS.length + SEASONS.indexOf(currentSeason);
-  const expiryIndex = expiresYear * SEASONS.length + SEASONS.indexOf(expiresSeason);
-  return expiryIndex - currentIndex + 1;
 }
 
 function isActiveGOSUnrest(
@@ -47,7 +33,10 @@ function isActiveGOSUnrest(
     return true;
   }
 
-  return compareTurns(currentYear, currentSeason, unrest.expiresYear, unrest.expiresSeason) <= 0;
+  return compareTurns(
+    { year: currentYear, season: currentSeason },
+    { year: unrest.expiresYear, season: unrest.expiresSeason },
+  ) <= 0;
 }
 
 function mapGOSUnrestToTurmoilSource(

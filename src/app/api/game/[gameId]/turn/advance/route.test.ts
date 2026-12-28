@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   isEconomyResolutionError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'code' in error),
 }));
 
-vi.mock('@/lib/economy-service', () => ({
+vi.mock('@/server/services/economy-service', () => ({
   advanceGameTurn: mocks.advanceGameTurn,
   isEconomyResolutionError: mocks.isEconomyResolutionError,
 }));
@@ -62,7 +62,6 @@ describe('POST /api/game/[gameId]/turn/advance', () => {
       resolvedSeason: 'Spring',
       year: 3,
       season: 'Summer',
-      phase: 'Submission',
       realmsResolved: 2,
       idempotencyKey: 'turn-2-spring',
       replayed: false,
@@ -72,7 +71,7 @@ describe('POST /api/game/[gameId]/turn/advance', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Idempotency-Key': 'header-key',
+        'Idempotency-Key': 'turn-2-spring',
       },
       body: JSON.stringify({
         expectedYear: 2,
@@ -94,7 +93,6 @@ describe('POST /api/game/[gameId]/turn/advance', () => {
       resolvedSeason: 'Spring',
       year: 3,
       season: 'Summer',
-      phase: 'Submission',
       realmsResolved: 2,
       idempotencyKey: 'turn-2-spring',
       replayed: false,

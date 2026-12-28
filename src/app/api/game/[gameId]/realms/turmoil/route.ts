@@ -6,7 +6,7 @@ import { db, writeTransaction } from '@/db';
 import { games, realms } from '@/db/schema';
 import { requireGM } from '@/lib/auth';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
-import type { Season, TurmoilSource } from '@/types/game';
+import type { Season, TurmoilSource } from '@/domain/types';
 
 const createTurmoilSchema = z.object({
   realmId: z.string().min(1, 'realmId and non-zero numeric amount required'),

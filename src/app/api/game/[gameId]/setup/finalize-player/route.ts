@@ -1,7 +1,8 @@
 import { handleApiError } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
+import { writeTransaction } from '@/db';
 import { requirePlayerSlot } from '@/lib/auth';
-import { getGameSetupReadiness, recomputeGameInitState } from '@/lib/game-init-state';
+import { getGameSetupReadiness, recomputeGameInitState } from '@/server/services/game-init-state';
 
 export async function POST(
   _request: Request,
@@ -11,10 +12,10 @@ export async function POST(
     const { gameId } = await params;
     const slot = await requirePlayerSlot(gameId);
 
-    // Recompute to ensure latest state
-    await recomputeGameInitState(gameId);
-
-    const readiness = await getGameSetupReadiness(gameId);
+    const readiness = writeTransaction((tx) => {
+      recomputeGameInitState(gameId, tx);
+      return getGameSetupReadiness(gameId, tx);
+    });
     if (!readiness) {
       return NextResponse.json({ error: 'Game not found' }, { status: 404 });
     }

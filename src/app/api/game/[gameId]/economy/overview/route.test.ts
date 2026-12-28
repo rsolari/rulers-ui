@@ -12,7 +12,7 @@ vi.mock('@/lib/auth', async (importOriginal) => ({
   isAuthError: mocks.isAuthError,
 }));
 
-vi.mock('@/lib/economy-service', () => ({
+vi.mock('@/server/services/economy-service', () => ({
   getEconomyOverview: mocks.getEconomyOverview,
 }));
 

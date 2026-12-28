@@ -9,7 +9,6 @@ const fixtureGame = {
   gmSetupState: 'ready',
   currentYear: 1,
   currentSeason: 'Spring',
-  turnPhase: 'Submission',
   createdAt: null,
 } as const;
 
@@ -69,8 +68,8 @@ const readinessMocks = vi.hoisted(() => ({
 
 vi.mock('@/db', () => ({ db: mocks.db }));
 vi.mock('@/lib/auth', () => authMocks);
-vi.mock('@/lib/game-init-state', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/game-init-state')>();
+vi.mock('@/server/services/game-init-state', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/server/services/game-init-state')>();
   return { ...actual, getGameSetupReadiness: readinessMocks.getGameSetupReadiness };
 });
 

@@ -1,6 +1,6 @@
 import type { games, realms } from '@/db/schema';
 import type { GameDto, RealmResponseDto } from '@/types/api';
-import type { Season, TurmoilSource, TurnPhase } from '@/types/game';
+import type { TurmoilSource } from '@/domain/types';
 
 type GameRecord = typeof games.$inferSelect;
 type RealmRecord = typeof realms.$inferSelect;
@@ -26,9 +26,8 @@ export function toGameDto(game: GameRecord, isGm: boolean): GameDto {
     initState: game.initState,
     gmSetupState: game.gmSetupState,
     currentYear: game.currentYear,
-    currentSeason: game.currentSeason as Season,
-    turnPhase: game.turnPhase as TurnPhase,
-    createdAt: game.createdAt,
+    currentSeason: game.currentSeason,
+    createdAt: game.createdAt?.toISOString() ?? null,
     ...(isGm ? { gmCode: game.gmCode } : {}),
   };
 }

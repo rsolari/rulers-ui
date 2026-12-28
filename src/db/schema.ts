@@ -10,6 +10,7 @@ import type {
   BuildingMaintenanceState,
   BuildingSize,
   BuildingType,
+  FinancialAction,
   FortificationMaterial,
   GameInitState,
   Gender,
@@ -45,10 +46,9 @@ import type {
   TurnActionStatus,
   TurnEventKind,
   TurnEventStatus,
-  TurnPhase,
   TurmoilSource,
   WaterZoneType,
-} from '@/types/game';
+} from '@/domain/types';
 import type { MapFeatureType, MapHexKind, MapTerrainType, WaterHexKind } from '@/lib/maps/types';
 
 // --- GAMES ---
@@ -61,7 +61,6 @@ export const games = sqliteTable('games', {
   gmSetupState: text('gm_setup_state').$type<GMSetupState>().default('pending').notNull(),
   currentYear: integer('current_year').default(1).notNull(),
   currentSeason: text('current_season').$type<Season>().default('Spring').notNull(),
-  turnPhase: text('turn_phase').$type<TurnPhase>().default('Submission').notNull(),
   createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()).notNull(),
 });
 
@@ -900,7 +899,7 @@ export const turnActions = sqliteTable('turn_actions', {
   targetRealmId: text('target_realm_id').references(() => realms.id, { onDelete: 'set null' }),
   assignedNobleId: text('assigned_noble_id').references(() => nobles.id, { onDelete: 'set null' }),
   triggerCondition: text('trigger_condition'),
-  financialType: text('financial_type'),
+  financialType: text('financial_type').$type<FinancialAction['type']>(),
   buildingType: text('building_type').$type<BuildingType>(),
   troopType: text('troop_type').$type<TroopType>(),
   shipType: text('ship_type').$type<ShipType>(),

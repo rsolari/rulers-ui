@@ -25,14 +25,14 @@ import { NobleStatusEditor } from '@/components/governance/NobleStatusEditor';
 import { NobleActivityBadge } from '@/components/governance/NobleActivityBadge';
 import { GmTurnReviewPanel } from '@/components/turn-actions/gm-turn-review-panel';
 import { useRole } from '@/hooks/use-role';
-import type { EconomyOverviewRealmDto } from '@/lib/economy-dto';
+import type { EconomyOverviewRealmDto } from '@/types/economy';
 import type { GameMapData } from '@/components/map/types';
 import { buildGameTerritoryMapData } from '@/lib/maps/territory-map';
-import { TRADITION_DEFS } from '@/lib/game-logic/constants';
+import { TRADITION_DEFS } from '@/domain/constants';
 import { readErrorMessage } from '@/lib/http';
 import { GAME_STATUS_LABELS } from '@/lib/game-status-labels';
 import { TECHNICAL_KNOWLEDGE_OPTIONS } from '@/lib/technical-knowledge';
-import type { GovernmentType, GOSType, TechnicalKnowledgeKey, Tradition } from '@/types/game';
+import type { GovernmentType, GOSType, TechnicalKnowledgeKey, Tradition } from '@/domain/types';
 import type {
   GameDto,
   GameSettlementDto,
@@ -1127,7 +1127,7 @@ export default function GMDashboard() {
                 <div className="rounded border border-card-border bg-parchment-100/40 p-4">
                   <p className="text-sm text-ink-300">Current Turn</p>
                   <p className="font-heading text-xl font-bold">{game.currentSeason} {game.currentYear}</p>
-                  <p className="text-sm text-ink-300">{GAME_STATUS_LABELS[game.initState]} / {game.turnPhase}</p>
+                  <p className="text-sm text-ink-300">{GAME_STATUS_LABELS[game.initState]}</p>
                 </div>
                 <div className="rounded border border-card-border bg-parchment-100/40 p-4">
                   <p className="text-sm text-ink-300">Setup Blockers</p>

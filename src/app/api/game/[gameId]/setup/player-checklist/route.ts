@@ -1,7 +1,7 @@
 import { handleApiError } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { requirePlayerSlot } from '@/lib/auth';
-import { getGameSetupReadiness } from '@/lib/game-init-state';
+import { getGameSetupReadiness } from '@/server/services/game-init-state';
 
 export async function GET(
   _request: Request,

@@ -5,7 +5,7 @@ import { resourceSites, territories } from '@/db/schema';
 import { and, eq, inArray } from 'drizzle-orm';
 import { AuthError, requireGM, requireGameParticipant } from '@/lib/auth';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
-import { createResourceSite } from '@/lib/rules-action-service';
+import { createResourceSite } from '@/server/services/rules-trade';
 import { entityIdSchema, resourceRaritySchema, resourceTypeSchema } from '@/lib/world-input-schemas';
 
 const createResourceSchema = z.strictObject({

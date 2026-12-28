@@ -2,22 +2,22 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { eq } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
-import { db } from '@/db';
+import { db, type Transaction } from '@/db';
 import { buildings, games, playerSlots, realms, resourceSites, settlements, territories } from '@/db/schema';
 import { ValidationError } from '@/lib/api-errors';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { governmentTypeSchema, resourceRaritySchema, resourceTypeSchema, settlementSizeSchema, traditionsSchema } from '@/lib/world-input-schemas';
-import { generateGameCode, requireGM, requireInitState } from '@/lib/auth';
-import { calculateRealmStartingTreasury, initializeRealmCapital } from '@/lib/game-logic/realm-bootstrap';
-import { getStartingSettlementFortifications } from '@/lib/game-logic/starting-fortifications';
+import { generateGameCode, requireGM, requireInitStateIn } from '@/lib/auth';
+import { calculateRealmStartingTreasury, initializeRealmCapital } from '@/server/services/realm-bootstrap';
+import { getStartingSettlementFortifications } from '@/domain/starting-fortifications';
 import {
   DEFAULT_CURATED_MAP_KEY,
   getCuratedMapDefinition,
   importCuratedGameMap,
   isCuratedMapKey,
-} from '@/lib/game-logic/maps';
+} from '@/server/services/maps';
 import { buildCuratedTerritoryMapData, getPreferredTerritoryHexIds } from '@/lib/maps/territory-map';
-import type { Season } from '@/types/game';
+import type { Season } from '@/domain/types';
 
 const ownershipKindSchema = z.enum(['player', 'npc', 'neutral']);
 const setupRequestSchema = z.strictObject({
@@ -47,10 +47,10 @@ const setupRequestSchema = z.strictObject({
 
 type OwnershipKind = z.infer<typeof ownershipKindSchema>;
 
-async function generateUniqueClaimCode(usedCodes: Set<string>) {
+function generateUniqueClaimCode(tx: Transaction, usedCodes: Set<string>) {
   let claimCode = generateGameCode();
 
-  while (usedCodes.has(claimCode) || await db.select().from(playerSlots).where(eq(playerSlots.claimCode, claimCode)).get()) {
+  while (usedCodes.has(claimCode) || tx.select({ id: playerSlots.id }).from(playerSlots).where(eq(playerSlots.claimCode, claimCode)).get()) {
     claimCode = generateGameCode();
   }
 
@@ -65,8 +65,6 @@ export async function POST(
   try {
     const { gameId } = await params;
     await requireGM(gameId);
-    await requireInitState(gameId, 'gm_world_setup');
-
     const body = await parseJsonBody(request, setupRequestSchema);
     const mapKey = body.mapKey ?? DEFAULT_CURATED_MAP_KEY;
     const curatedMapDefinition = getCuratedMapDefinition(mapKey);
@@ -75,54 +73,45 @@ export async function POST(
     if (territoryInputs.length > curatedTerritories.length) {
       throw new ValidationError(`Map "${mapKey}" supports at most ${curatedTerritories.length} territories.`);
     }
-    const game = await db.select({
-      currentYear: games.currentYear,
-      currentSeason: games.currentSeason,
-    }).from(games).where(eq(games.id, gameId)).get();
-    const territoryIds: string[] = [];
-    const npcRealmIds: string[] = [];
-    const createdSlotCodes: string[] = [];
-    const usedCodes = new Set<string>();
+    const result = db.transaction((tx) => {
+      const game = requireInitStateIn(tx, gameId, 'gm_world_setup');
+      const territoryIds: string[] = [];
+      const createdSlotCodes: string[] = [];
+      const usedCodes = new Set<string>();
+      const ownershipByIndex = new Map<number, { kind: OwnershipKind; realmId: string | null }>();
+      const playerSlotRowsByIndex = new Map<number, typeof playerSlots.$inferInsert>();
+      let npcRealmCount = 0;
 
-    if (!game) {
-      return NextResponse.json({ error: 'Game not found' }, { status: 404 });
-    }
+      for (const [territoryIndex, territory] of territoryInputs.entries()) {
+        const ownerKind: OwnershipKind = territory.owner?.kind
+          ?? (territory.type === 'Neutral' ? 'neutral' : 'player');
 
-    const ownershipByIndex = new Map<number, { kind: OwnershipKind; realmId: string | null }>();
-    const playerSlotRowsByIndex = new Map<number, typeof playerSlots.$inferInsert>();
+        if (ownerKind === 'player') {
+          const claimCode = generateUniqueClaimCode(tx, usedCodes);
+          createdSlotCodes.push(claimCode);
+          playerSlotRowsByIndex.set(territoryIndex, {
+            id: uuid(),
+            gameId,
+            claimCode,
+            territoryId: '',
+            realmId: null,
+            displayName: territory.owner?.displayName?.trim() || null,
+            setupState: 'unclaimed',
+            claimedAt: null,
+          });
+          ownershipByIndex.set(territoryIndex, { kind: 'player', realmId: null });
+          continue;
+        }
 
-    for (const [territoryIndex, territory] of territoryInputs.entries()) {
-      const ownerKind: OwnershipKind = territory.owner?.kind
-        ?? (territory.type === 'Neutral' ? 'neutral' : 'player');
+        if (ownerKind === 'npc') {
+          npcRealmCount++;
+          ownershipByIndex.set(territoryIndex, { kind: 'npc', realmId: uuid() });
+          continue;
+        }
 
-      if (ownerKind === 'player') {
-        const claimCode = await generateUniqueClaimCode(usedCodes);
-        createdSlotCodes.push(claimCode);
-        playerSlotRowsByIndex.set(territoryIndex, {
-          id: uuid(),
-          gameId,
-          claimCode,
-          territoryId: '',
-          realmId: null,
-          displayName: territory.owner?.displayName?.trim() || null,
-          setupState: 'unclaimed',
-          claimedAt: null,
-        });
-        ownershipByIndex.set(territoryIndex, { kind: 'player', realmId: null });
-        continue;
+        ownershipByIndex.set(territoryIndex, { kind: 'neutral', realmId: null });
       }
 
-      if (ownerKind === 'npc') {
-        const realmId = uuid();
-        npcRealmIds.push(realmId);
-        ownershipByIndex.set(territoryIndex, { kind: 'npc', realmId });
-        continue;
-      }
-
-      ownershipByIndex.set(territoryIndex, { kind: 'neutral', realmId: null });
-    }
-
-    db.transaction((tx) => {
       for (const [territoryIndex, territory] of territoryInputs.entries()) {
         const ownership = ownershipByIndex.get(territoryIndex);
 
@@ -334,20 +323,21 @@ export async function POST(
         .set({
           initState: 'player_invites_open',
           gmSetupState: 'configuring',
-          turnPhase: 'Submission',
         })
         .where(eq(games.id, gameId))
         .run();
+
+      return {
+        territories: territoryIds.length,
+        npcRealms: npcRealmCount,
+        playerSlots: playerSlotRowsByIndex.size,
+        claimCodes: createdSlotCodes,
+        mapKey,
+        success: true,
+      };
     });
 
-    return NextResponse.json({
-      territories: territoryIds.length,
-      npcRealms: npcRealmIds.length,
-      playerSlots: playerSlotRowsByIndex.size,
-      claimCodes: createdSlotCodes,
-      mapKey,
-      success: true,
-    });
+    return NextResponse.json(result);
   } catch (error) {
     return handleApiError(error);
   }

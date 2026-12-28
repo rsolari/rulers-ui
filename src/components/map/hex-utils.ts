@@ -1,3 +1,5 @@
+import { getHexCoordKey, HEX_DIRECTIONS } from '@/domain/hex-coordinates';
+
 export interface BorderHexData {
   id: string;
   q: number;
@@ -24,14 +26,6 @@ export interface ViewBox {
 
 const SQRT_3 = Math.sqrt(3);
 const CORNER_ANGLES = [0, 60, 120, 180, 240, 300];
-export const AXIAL_DIRECTIONS = [
-  { q: 1, r: 0 },
-  { q: 1, r: -1 },
-  { q: 0, r: -1 },
-  { q: -1, r: 0 },
-  { q: -1, r: 1 },
-  { q: 0, r: 1 },
-] as const;
 const EDGE_CORNERS = [
   [0, 1],
   [5, 0],
@@ -94,7 +88,7 @@ export function computeTerritoryBorderSegments(
   hexPixels: Map<string, PixelPoint>,
   size: number
 ): TerritoryBorderSegment[] {
-  const coordMap = new Map(hexes.map((hex) => [`${hex.q},${hex.r}`, hex]));
+  const coordMap = new Map(hexes.map((hex) => [getHexCoordKey(hex.q, hex.r), hex]));
   const segments: TerritoryBorderSegment[] = [];
 
   for (const hex of hexes) {
@@ -109,8 +103,8 @@ export function computeTerritoryBorderSegments(
 
     const corners = getHexCorners(center.x, center.y, size);
 
-    AXIAL_DIRECTIONS.forEach((direction, directionIndex) => {
-      const neighbor = coordMap.get(`${hex.q + direction.q},${hex.r + direction.r}`);
+    HEX_DIRECTIONS.forEach((direction, directionIndex) => {
+      const neighbor = coordMap.get(getHexCoordKey(hex.q + direction.q, hex.r + direction.r));
 
       if (neighbor?.territoryId === hex.territoryId) {
         return;

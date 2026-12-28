@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { TurnActionCard } from '@/components/turn-actions/turn-action-card';
 import { TurnEventCard } from '@/components/turn-actions/turn-event-card';
-import type { TurnHistoryEntry } from '@/types/game';
+import type { TurnHistoryEntry } from '@/types/turn';
 
 interface TurnHistoryListProps {
   history: TurnHistoryEntry[];

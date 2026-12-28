@@ -1,7 +1,7 @@
 import { handleApiError } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { requireGM } from '@/lib/auth';
-import { listCuratedMapDefinitions } from '@/lib/game-logic/maps';
+import { listCuratedMapDefinitions } from '@/server/services/maps';
 
 export async function GET(
   _request: Request,

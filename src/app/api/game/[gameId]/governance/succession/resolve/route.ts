@@ -3,7 +3,7 @@ import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { NextResponse } from 'next/server';
 import { db } from '@/db';
 import { requireGM } from '@/lib/auth';
-import { resolveSuccession } from '@/lib/game-logic/governance';
+import { resolveSuccession } from '@/server/services/governance';
 
 import { idSchema, optionalIdSchema, turnSchema } from '../../schemas';
 

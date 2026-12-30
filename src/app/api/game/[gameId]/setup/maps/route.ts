@@ -11,7 +11,7 @@ export async function GET(
     const { gameId } = await params;
     await requireGM(gameId);
 
-    return NextResponse.json(listCuratedMapDefinitions());
+    return NextResponse.json(await listCuratedMapDefinitions());
   } catch (error) {
     return handleApiError(error);
   }

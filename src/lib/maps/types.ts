@@ -61,6 +61,7 @@ export interface CuratedMapDefinition {
   name: string;
   version: number;
   territories: CuratedMapTerritoryDefinition[];
+  /** Curated worlds are generated in row-then-column order for placement defaults. */
   hexes: CuratedMapHexDefinition[];
   suggestedStarts?: CuratedMapSuggestedStart[];
 }

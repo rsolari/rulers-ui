@@ -5,15 +5,148 @@ import { describe, expect, it } from 'vitest';
 import { migrateDatabase } from '@/db/migrate';
 import * as schema from '@/db/schema';
 import { createEconomyService } from '@/server/services/economy-service';
+import { loadGameEconomyState, loadProjectionTradeInputs } from '@/server/services/economy-state';
+import { computeGuildIncomeMap } from '@/server/services/gos-income';
+import { GUILD_INCOME } from '@/domain/constants';
+import { projectEconomyForRealm } from '@/domain/economy';
+import { resolveTradeNetwork } from '@/domain/trade';
 
-function createTestDatabase() {
+function createTestDatabase(logQuery?: () => void) {
   const sqlite = new Database(':memory:');
   migrateDatabase(sqlite);
   return {
     sqlite,
-    db: drizzle(sqlite, { schema }),
+    db: drizzle(sqlite, { schema, logger: logQuery ? { logQuery } : undefined }),
   };
 }
+
+describe('createEconomyService.getEconomyProjection', () => {
+  function setup() {
+    let queries = 0;
+    const { sqlite, db } = createTestDatabase(() => { queries++; });
+    const ids = Array.from({ length: 24 }, (_, i) => `realm-${i}`);
+    db.insert(schema.games).values({ id: 'game', name: 'Projection', gmCode: 'gm', initState: 'active' }).run();
+    db.insert(schema.realms).values(ids.map((id) => ({
+      id, gameId: 'game', name: id, governmentType: 'Monarch', treasury: 1000, taxType: 'Tribute',
+    } satisfies typeof schema.realms.$inferInsert))).run();
+    db.insert(schema.territories).values(ids.map((id) => ({
+      id: `${id}-territory`, gameId: 'game', realmId: id, name: id,
+    }))).run();
+    db.insert(schema.settlements).values(ids.map((id) => ({
+      id: `${id}-settlement`, territoryId: `${id}-territory`, realmId: id, name: id, size: 'Village' as const,
+    }))).run();
+    db.insert(schema.buildings).values(ids.map((id) => ({
+      id: `${id}-building`, settlementId: `${id}-settlement`, locationType: 'settlement' as const,
+      type: 'Theatre', category: 'Civic', size: 'Medium', takesBuildingSlot: true,
+      isOperational: true, maintenanceState: 'active', constructionTurnsRemaining: 0,
+    } satisfies typeof schema.buildings.$inferInsert))).run();
+    db.insert(schema.resourceSites).values(ids.map((id) => ({
+      id: `${id}-site`, territoryId: `${id}-territory`, settlementId: `${id}-settlement`,
+      resourceType: id === 'realm-0' ? 'Timber' : 'Gold', rarity: id === 'realm-0' ? 'Common' : 'Luxury',
+    } satisfies typeof schema.resourceSites.$inferInsert))).run();
+    return { sqlite, db, service: createEconomyService(db), queryCount: () => queries };
+  }
+
+  it('projects an isolated realm without materializing the other realms’ buildings or economy inputs', () => {
+    const { sqlite, db, service, queryCount } = setup();
+    try {
+      const before = queryCount();
+      const projection = service.getEconomyProjection('game', 'realm-0')?.projection;
+      const afterProjection = queryCount();
+      const full = loadGameEconomyState(db, 'game')!;
+      expect(afterProjection - before).toBeLessThan(queryCount() - afterProjection);
+      const scoped = loadGameEconomyState(db, 'game', undefined, false, 'realm-0')!;
+      expect([scoped.buildingRows.length, full.buildingRows.length]).toEqual([1, 24]);
+      expect([scoped.economyRealms.length, full.economyRealms.length]).toEqual([1, 24]);
+      expect(projection?.settlementBreakdown).toEqual(projectEconomyForRealm(
+        full.economyRealms.find(({ id }) => id === 'realm-0')!, full.game.currentYear, full.game.currentSeason,
+      ).settlementBreakdown);
+      expect(service.getEconomyProjection('game', 'missing')?.projection).toBeNull();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('preserves financial action order and applies only visible seasonal events', () => {
+    const { sqlite, db, service } = setup();
+    try {
+      const turn = { gameId: 'game', year: 1, season: 'Spring' as const };
+      db.insert(schema.turnReports).values({ ...turn, id: 'report', realmId: 'realm-0' }).run();
+      db.insert(schema.turnActions).values([
+        { ...turn, id: 'submitted', turnReportId: 'report', realmId: 'realm-0', kind: 'financial', status: 'submitted', financialType: 'spending', cost: 11 },
+        { ...turn, id: 'draft', turnReportId: 'report', realmId: 'realm-0', kind: 'financial', status: 'draft', financialType: 'spending', cost: 7 },
+      ]).run();
+      const modifier = { ...turn, kind: 'gm_event' as const, status: 'open' as const };
+      db.insert(schema.turnEvents).values([
+        { ...modifier, id: 'global', description: 'Global reward', mechanicalEffect: '[{"treasuryDelta":17}]' },
+        { ...modifier, id: 'shared', realmId: 'realm-1', description: 'Shared reward', mechanicalEffect: '[{"treasuryDelta":31}]' },
+        { ...modifier, id: 'private', description: 'Private reward', mechanicalEffect: '[{"treasuryDelta":2000}]' },
+        { ...turn, id: 'review', realmId: 'realm-0', kind: 'turmoil_review', description: 'Review', status: 'open' },
+      ]).run();
+      db.insert(schema.turnEventAudiences).values([
+        { eventId: 'shared', realmId: 'realm-0' }, { eventId: 'private', realmId: 'realm-1' },
+      ]).run();
+
+      const full = loadGameEconomyState(db, 'game')!;
+      const realm = full.economyRealms.find(({ id }) => id === 'realm-0')!;
+      const expected = projectEconomyForRealm(realm, turn.year, turn.season);
+      const projection = service.getEconomyProjection('game', 'realm-0')?.projection;
+      expect(projection?.projectedLedgerEntries).toEqual(expected.ledgerEntries);
+      expect(projection?.projectedTreasury).toBe(expected.closingTreasury);
+      expect(projection?.openTurmoilEventId).toBe('review');
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('preserves inter-realm trade, monopoly fees and ownership income outside the trade network', () => {
+    const { sqlite, db, service } = setup();
+    try {
+      db.insert(schema.tradeRoutes).values([[0, 1], [1, 2], [4, 5]].map(([a, b]) => ({
+        id: `route-${a}-${b}`, gameId: 'game', realm1Id: `realm-${a}`, realm2Id: `realm-${b}`,
+        settlement1Id: `realm-${a}-settlement`, settlement2Id: `realm-${b}-settlement`, isActive: true,
+      }))).run();
+      db.insert(schema.guildsOrdersSocieties).values([
+        { id: 'guild', name: 'Gold Guild', ownerRealmId: 'realm-0', type: 'Guild', monopolyProduct: 'Gold' },
+        { id: 'food-guild', name: 'Food Guild', ownerRealmId: 'realm-0', type: 'Guild', monopolyProduct: 'Food' },
+      ]).run();
+      db.insert(schema.gosRealmAffiliations).values([
+        { gosId: 'guild', realmId: 'realm-1' },
+        { gosId: 'food-guild', realmId: 'realm-6' },
+      ]).run();
+      db.update(schema.resourceSites).set({ ownerGosId: 'guild' }).where(eq(schema.resourceSites.id, 'realm-3-site')).run();
+      db.insert(schema.industries).values({
+        id: 'partner-industry', resourceSiteId: 'realm-1-site', outputProduct: 'Ore', quality: 'HighQuality',
+      }).run();
+      const scoped = loadGameEconomyState(db, 'game', undefined, false, 'realm-0')!;
+      const tradeInputs = loadProjectionTradeInputs(db, 'game', scoped.economyRealms[0]);
+      expect(tradeInputs.map(({ id }) => id)).toEqual(['realm-0', 'realm-1', 'realm-2']);
+      const projection = service.getEconomyProjection('game', 'realm-0')?.projection;
+      const full = loadGameEconomyState(db, 'game')!;
+      const { currentYear, currentSeason } = full.game;
+      const trade = resolveTradeNetwork(full.economyRealms, { currentYear, currentSeason });
+      const scopedTrade = resolveTradeNetwork(tradeInputs, { currentYear, currentSeason });
+      expect(scopedTrade.realms['realm-0']).toEqual(trade.realms['realm-0']);
+      expect(scopedTrade.realms['realm-0'].importedProducts).toContain('Ore');
+      const expected = projectEconomyForRealm(full.economyRealms.find(({ id }) => id === 'realm-0')!, currentYear,
+        currentSeason, { tradeState: trade.realms['realm-0'] });
+      const income = GUILD_INCOME.Luxury * 2;
+      expect(scoped.guildIncomeByGos.get('guild')).toBe(income);
+      const standaloneIncome = computeGuildIncomeMap(db, 'game');
+      expect(standaloneIncome.get('guild')).toBe(income);
+      expect(scoped.guildIncomeByGos.get('food-guild')).toBeGreaterThan(0);
+      expect(scoped.guildIncomeByGos.get('food-guild')).toBe(standaloneIncome.get('food-guild'));
+      expect(projection?.projectedLedgerEntries).toEqual(expected.ledgerEntries);
+      expect(projection?.settlementBreakdown).toEqual(expected.settlementBreakdown);
+      expect(projection?.settlementBreakdown[0].tradeBonusRate).toBeGreaterThan(0);
+      expect(projection?.projectedLedgerEntries).toContainEqual(expect.objectContaining({ category: 'gos-income', amount: income }));
+      expect(service.getEconomyProjection('game', 'realm-1')?.projection?.projectedLedgerEntries)
+        .not.toContainEqual(expect.objectContaining({ category: 'gos-income' }));
+    } finally {
+      sqlite.close();
+    }
+  });
+});
 
 describe('createEconomyService.advanceGameTurn', () => {
   it('advances Winter into Spring of the next year through the canonical resolver', () => {

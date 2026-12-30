@@ -7,6 +7,8 @@ import { canRecruitTroop, getRecruitmentUpkeep, getRecruitPerSeason, getSettleme
 import type { BuildingType, SettlementSize, TroopType } from '@/domain/types';
 import { type IdGenerator, type CostSummary, RuleValidationError, loadRealmRuleAccess } from '@/server/services/rules-context';
 
+const TROOP_TYPES = Object.keys(TROOP_DEFS) as TroopType[];
+
 interface TroopPreparationContext {
   gameId: string;
   realmId: string;
@@ -376,100 +378,16 @@ export function createTroopRecruitment(
   });
 }
 
-export function prepareRealmTroopRecruitment(
-  gameId: string,
-  realmId: string,
-  input: CreateTroopInput,
-  options: { database?: DatabaseExecutor; idGenerator?: IdGenerator } = {},
+export function getTroopRecruitmentOptions(
+  ruleAccess: Pick<TroopPreparationContext, 'localBuildings' | 'tradedBuildings'> | null,
 ) {
-  const database = options.database ?? defaultDb;
-  const recruitmentSettlementId = input.recruitmentSettlementId ?? null;
-
-  if (!recruitmentSettlementId) {
-    throw new RuleValidationError(
-      'recruitmentSettlementId required',
-      400,
-      'recruitment_settlement_required',
-    );
-  }
-
-  const realmSettlements = database.select({
-    id: settlements.id,
-    size: settlements.size,
-    kind: settlements.kind,
-  })
-    .from(settlements)
-    .where(eq(settlements.realmId, realmId))
-    .all();
-
-  const recruitmentSettlement = realmSettlements.find((settlement) => (
-    settlement.id === recruitmentSettlementId && settlement.kind === 'settlement'
-  ));
-  if (!recruitmentSettlement) {
-    throw new RuleValidationError(
-      'Recruitment settlement not found for this realm',
-      404,
-      'recruitment_settlement_not_found',
-      { settlementId: recruitmentSettlementId, realmId },
-    );
-  }
-
-  const ruleAccess = loadRealmRuleAccess(database, gameId, realmId);
-  let armyId: string | null = null;
-  let garrisonSettlementId: string | null = null;
-
-  if (input.armyId) {
-    const army = database.select({ id: armies.id })
-      .from(armies)
-      .where(and(
-        eq(armies.id, input.armyId),
-        eq(armies.realmId, realmId),
-      ))
-      .get();
-
-    if (!army) {
-      throw new RuleValidationError('Army not found for this realm', 404, 'army_not_found', { armyId: input.armyId, realmId });
-    }
-
-    armyId = army.id;
-  }
-
-  if (input.garrisonSettlementId) {
-    const settlement = database.select({ id: settlements.id, kind: settlements.kind })
-      .from(settlements)
-      .where(and(
-        eq(settlements.id, input.garrisonSettlementId),
-        eq(settlements.realmId, realmId),
-      ))
-      .get();
-
-    if (!settlement) {
-      throw new RuleValidationError(
-        'Settlement not found for this realm',
-        404,
-        'garrison_settlement_not_found',
-        { settlementId: input.garrisonSettlementId, realmId },
-      );
-    }
-
-    if (settlement.kind === 'watchtower') {
-      throw new RuleValidationError(
-        'Watchtowers cannot hold a garrison',
-        409,
-        'watchtower_cannot_hold_garrison',
-        { settlementId: input.garrisonSettlementId, realmId },
-      );
-    }
-
-    garrisonSettlementId = settlement.id;
-  }
-
-  return prepareTroopRecruitment(input, {
-    gameId,
-    realmId,
-    localBuildings: ruleAccess.localBuildings,
-    tradedBuildings: ruleAccess.tradedBuildings,
-    armyId,
-    garrisonSettlementId,
-  }, options.idGenerator);
+  return TROOP_TYPES.map((type) => {
+    const recruitability = ruleAccess && canRecruitTroop(type, ruleAccess.localBuildings, ruleAccess.tradedBuildings);
+    return {
+      type,
+      canRecruit: recruitability?.canRecruit ?? false,
+      usesTradeAccess: recruitability?.isTraded ?? false,
+      requiredBuildings: TROOP_DEFS[type].requires,
+    };
+  });
 }

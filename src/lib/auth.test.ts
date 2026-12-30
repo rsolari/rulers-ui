@@ -7,6 +7,7 @@ import * as schema from '@/db/schema';
 import { GET as getSession } from '@/app/api/auth/session/route';
 import { GET as getGame } from '@/app/api/game/[gameId]/route';
 import { GET as getMap } from '@/app/api/game/[gameId]/map/route';
+import { GET as getRealms } from '@/app/api/game/[gameId]/realms/route';
 import { POST as createGame } from '@/app/api/game/route';
 import { POST as joinScoped } from '@/app/api/game/[gameId]/join/route';
 import { POST as joinGlobal } from '@/app/api/game/join-by-code/route';
@@ -64,6 +65,29 @@ afterEach(() => {
 });
 
 describe('game sessions', () => {
+  it('lists campaign realms and capitals without hydrating the economy or exposing rival treasuries', async () => {
+    const joined = await scoped('game', 'PLAYAB');
+    cookie = joined.cookies.get(sessionCookieName)?.value;
+    database.update(schema.playerSlots).set({ realmId: 'player-realm' }).run();
+    database.insert(schema.settlements).values({
+      id: 'capital', territoryId: 'territory', realmId: 'player-realm', name: 'Capital', size: 'City', isCapital: true,
+    }).run();
+    const queries: string[] = [];
+    database = drizzle(sqlite, { schema, logger: { logQuery: (sql) => queries.push(sql) } });
+
+    const response = await getRealms(new Request('http://localhost/api/game/game/realms'), {
+      params: Promise.resolve({ gameId: 'game' }),
+    });
+    expect(response.status).toBe(200);
+    const result = await response.json();
+    expect(result).toHaveLength(2);
+    expect(result).toContainEqual(expect.objectContaining({ id: 'player-realm', capitalSettlementId: 'capital', treasury: 0 }));
+    const rival = result.find((realm: { id: string }) => realm.id === 'sibling-realm');
+    expect(rival).toMatchObject({ capitalSettlementId: null });
+    expect(rival).not.toHaveProperty('treasury');
+    expect(queries).toHaveLength(2); // Session lookup plus the realm/capital query.
+  });
+
   it('creates a game already signed in with a dedicated, private cookie and a separate GM invite', async () => {
     const response = await createGame(post({ name: 'New campaign' }));
     expect(response.status).toBe(200);

@@ -10,14 +10,9 @@ import { getDefaultFleetHexId } from '@/server/services/maps';
 import { sanitizeNobleForRole } from '@/lib/dto';
 import { findGameHex } from '../governance/game-hex';
 import { idSchema, optionalIdSchema } from '../governance/schemas';
-import { SHIP_DEFS } from '@/domain/constants';
 import { recomputeGameInitState } from '@/server/services/game-init-state';
 import { assertNobleCanHoldExclusiveOffice } from '@/server/services/nobles';
-import { isRuleValidationError } from '@/server/services/rules-context';
-import { prepareRealmShipConstruction } from '@/server/services/rules-naval';
-import type { ShipType } from '@/domain/types';
-
-const SHIP_TYPES = Object.keys(SHIP_DEFS) as ShipType[];
+import { getRealmShipConstructionOptions } from '@/server/services/rules-naval';
 
 const fleetSchema = z.object({
   name: z.string({ error: 'Fleet name is required' }).trim().min(1, 'Fleet name is required'),
@@ -28,58 +23,6 @@ const fleetSchema = z.object({
   homeSettlementId: optionalIdSchema,
   waterZoneType: z.enum(['river', 'coast', 'ocean']).nullish(),
 });
-
-function getShipConstructionOptions(gameId: string, realmId: string, settlementId: string | null) {
-  return SHIP_TYPES.map((type) => {
-    if (!settlementId) {
-      return {
-        type,
-        canConstruct: false,
-        usesTradeAccess: false,
-        requiredBuildings: SHIP_DEFS[type].requires,
-      };
-    }
-
-    try {
-      const prepared = prepareRealmShipConstruction(gameId, realmId, {
-        realmId,
-        type,
-        settlementId,
-      });
-
-      return {
-        type,
-        canConstruct: true,
-        usesTradeAccess: prepared.cost.usesTradeAccess,
-        requiredBuildings: SHIP_DEFS[type].requires,
-      };
-    } catch (error) {
-      if (isRuleValidationError(error)) {
-        return {
-          type,
-          canConstruct: false,
-          usesTradeAccess: false,
-          requiredBuildings: SHIP_DEFS[type].requires,
-        };
-      }
-
-      throw error;
-    }
-  });
-}
-
-function getShipConstructionOptionsBySettlement(
-  gameId: string,
-  realmId: string,
-  settlementIds: string[],
-) {
-  return Object.fromEntries(
-    settlementIds.map((settlementId) => [
-      settlementId,
-      getShipConstructionOptions(gameId, realmId, settlementId),
-    ]),
-  );
-}
 
 export async function GET(
   request: Request,
@@ -110,16 +53,7 @@ export async function GET(
       : [];
     const admiralById = new Map(admirals.map((admiral) => [admiral.id, sanitizeNobleForRole(admiral, isGm)]));
     const shipList = await db.select().from(ships).where(eq(ships.realmId, realmId)).all();
-    const constructionSettlements = await db.select({ id: settlements.id })
-      .from(settlements)
-      .where(and(
-        eq(settlements.realmId, realmId),
-        eq(settlements.kind, 'settlement'),
-        exists(db.select({ id: territories.id }).from(territories)
-          .where(and(eq(territories.id, settlements.territoryId), eq(territories.gameId, gameId)))),
-      ))
-      .all();
-    const constructionSettlementIds = constructionSettlements.map((settlement) => settlement.id);
+    const constructionOptions = getRealmShipConstructionOptions(gameId, realmId, db);
 
     return NextResponse.json({
       fleets: fleetList.map((fleet) => ({
@@ -127,16 +61,7 @@ export async function GET(
         admiral: fleet.admiralId ? admiralById.get(fleet.admiralId) ?? null : null,
       })),
       ships: shipList,
-      shipConstructionOptions: getShipConstructionOptions(
-        gameId,
-        realmId,
-        constructionSettlementIds[0] ?? null,
-      ),
-      shipConstructionOptionsBySettlement: getShipConstructionOptionsBySettlement(
-        gameId,
-        realmId,
-        constructionSettlementIds,
-      ),
+      ...constructionOptions,
     });
   } catch (error) {
     return handleApiError(error);

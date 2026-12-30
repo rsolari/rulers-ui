@@ -1,4 +1,4 @@
-import type { TerritoryMapData } from '@/lib/maps/territory-map';
+import type { CuratedSetupMap } from '@/lib/maps/territory-map';
 import type { GovernmentType, ResourceRarity, ResourceType, SettlementSize, Tradition } from '@/domain/types';
 import type { TerritoryType } from '@/domain/map-generation';
 
@@ -36,16 +36,7 @@ export interface GeneratedTerritoryEntryForValidation {
   resources: GeneratedSetupResourceForValidation[];
 }
 
-export interface SetupMapDefinitionForValidation {
-  key: string;
-  name: string;
-  territories: Array<{
-    key: string;
-    name: string;
-    description?: string;
-  }>;
-  territoryMaps: TerritoryMapData[];
-}
+type SetupMapDefinitionForValidation = Pick<CuratedSetupMap, 'key' | 'territories'>;
 
 export interface StepValidation {
   isValid: boolean;
@@ -156,8 +147,7 @@ export function validateMapPlacements(args: {
   territories.forEach((territory, territoryIndex) => {
     const entry = entryByTerritory.get(territoryIndex);
     const territoryLabel = territory.name.trim() || `Territory ${territoryIndex + 1}`;
-    const territoryMap = selectedMap?.territoryMaps[territoryIndex];
-    const selectableHexIds = territoryMap?.selectableHexIds ?? [];
+    const selectableHexIds = selectedMap?.territories[territoryIndex]?.selectableHexIds ?? [];
     const selectableHexSet = new Set(selectableHexIds);
     const seenHexes = new Map<string, string>();
 

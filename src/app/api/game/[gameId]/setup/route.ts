@@ -16,7 +16,7 @@ import {
   importCuratedGameMap,
   isCuratedMapKey,
 } from '@/server/services/maps';
-import { buildCuratedTerritoryMapData, getPreferredTerritoryHexIds } from '@/lib/maps/territory-map';
+import { getHexCoordKey } from '@/domain/hex-coordinates';
 import type { Season } from '@/domain/types';
 
 const ownershipKindSchema = z.enum(['player', 'npc', 'neutral']);
@@ -67,7 +67,7 @@ export async function POST(
     await requireGM(gameId);
     const body = await parseJsonBody(request, setupRequestSchema);
     const mapKey = body.mapKey ?? DEFAULT_CURATED_MAP_KEY;
-    const curatedMapDefinition = getCuratedMapDefinition(mapKey);
+    const curatedMapDefinition = await getCuratedMapDefinition(mapKey);
     const territoryInputs = body.territories ?? [];
     const curatedTerritories = curatedMapDefinition.territories;
     if (territoryInputs.length > curatedTerritories.length) {
@@ -161,7 +161,7 @@ export async function POST(
 
       const importedMap = importCuratedGameMap(tx, {
         gameId,
-        mapKey,
+        definition: curatedMapDefinition,
         territoryIdsByKey,
       });
 
@@ -265,14 +265,11 @@ export async function POST(
         }
 
         if (ownershipByIndex.get(territoryIndex)?.kind === 'npc' && realmId && curatedTerritory) {
-          const territoryMap = buildCuratedTerritoryMapData(
-            curatedMapDefinition,
-            curatedTerritory.key,
-            territory.name || curatedTerritory.name,
-          );
-          const capitalHexId = getPreferredTerritoryHexIds(territoryMap)
-            .map((hexKey) => importedMap.hexIdsByCoordKey.get(hexKey) ?? null)
-            .find((hexId): hexId is string => Boolean(hexId && !usedHexIds.has(hexId)));
+          const start = curatedMapDefinition.suggestedStarts?.find(({ territoryKey }) => territoryKey === curatedTerritory.key);
+          const startHexId = start && importedMap.hexIdsByCoordKey.get(getHexCoordKey(start.hex.q, start.hex.r));
+          const capitalHexId = startHexId && territoryHexIds.has(startHexId) && !usedHexIds.has(startHexId)
+            ? startHexId
+            : importedMap.territoryHexIds.get(curatedTerritory.key)?.find((hexId) => !usedHexIds.has(hexId));
 
           if (!capitalHexId) {
             throw new ValidationError(`Unable to place an NPC capital for ${territory.name}; no open land hexes remain.`);

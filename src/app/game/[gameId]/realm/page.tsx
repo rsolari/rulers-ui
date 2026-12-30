@@ -555,14 +555,14 @@ export default function RealmDashboard() {
             <StatRow label="Turmoil">
               <StatusPill
                 tone={
-                  (economyProjection?.projectedTurmoil ?? realm.projectedTurmoil ?? 0) > 5
+                  (economyProjection?.projectedTurmoil ?? 0) > 5
                     ? 'danger'
-                    : (economyProjection?.projectedTurmoil ?? realm.projectedTurmoil ?? 0) > 2
+                    : (economyProjection?.projectedTurmoil ?? 0) > 2
                       ? 'warning'
                       : 'success'
                 }
               >
-                {economyProjection?.projectedTurmoil ?? realm.projectedTurmoil ?? 0}
+                {economyProjection?.projectedTurmoil ?? 0}
               </StatusPill>
             </StatRow>
             {economyProjection?.openTurmoilEventId ? (
@@ -638,8 +638,8 @@ export default function RealmDashboard() {
       <div className="mt-6">
         <TurmoilSummaryCard
           title="Turmoil Breakdown"
-          projectedTurmoil={economyProjection?.projectedTurmoil ?? realm.projectedTurmoil ?? 0}
-          buildingTurmoilReduction={economyProjection?.buildingTurmoilReduction ?? realm.buildingTurmoilReduction ?? 0}
+          projectedTurmoil={economyProjection?.projectedTurmoil ?? 0}
+          buildingTurmoilReduction={economyProjection?.buildingTurmoilReduction ?? 0}
           turmoilBreakdown={economyProjection?.turmoilBreakdown ?? []}
           taxType={(economyProjection?.realm.taxTypeApplied ?? realm.taxType) as TaxType}
           incidentLabel={economyProjection?.winterUnrestPending ? 'Winter unrest pending' : economyProjection?.openTurmoilEventId ? 'Turmoil review open' : null}

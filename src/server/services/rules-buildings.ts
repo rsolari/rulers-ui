@@ -5,7 +5,7 @@ import { buildings, guildsOrdersSocieties, realms } from '@/db/schema';
 import { BUILDING_DEFS, BUILDING_SIZE_DATA, SETTLEMENT_DATA, formatBuildingPrerequisite, getBuildingAllotmentType, getEligibleBuildingUpgradeTargets, type BuildingPrerequisite } from '@/domain/constants';
 import { getBuildingCost, getBuildCostForSize } from '@/domain/recruitment';
 import type { BuildingLocationType, BuildingSize, BuildingType, FortificationMaterial, GOSType, SettlementSize, Tradition } from '@/domain/types';
-import { type BuildingPreparationContext, type IdGenerator, type AccessSource, type GosReference, type CostSummary, type RuleNote, RuleValidationError, resolveResourceAccess, validateOwnerGos, loadTerritory, loadSettlement, loadLandHex, loadFirstLandHexForTerritory, loadRealmRuleAccess } from '@/server/services/rules-context';
+import { type BuildingPreparationContext, type PlacementSettlement, type IdGenerator, type AccessSource, type GosReference, type CostSummary, type RuleNote, RuleValidationError, bindRuleOptionContext, resolveResourceAccess, validateOwnerGos, loadTerritory, loadSettlement, loadLandHex, loadFirstLandHexForTerritory, loadRealmRuleAccess } from '@/server/services/rules-context';
 
 const OUTSIDE_SETTLEMENT_TYPES = new Set<BuildingType>(['Castle', 'Fort', 'Walls', 'Watchtower']);
 
@@ -639,22 +639,17 @@ export function createBuilding(
   });
 }
 
-export function prepareRealmBuildingCreation(
+function loadOwnedBuildingContext(
+  database: DatabaseExecutor,
   gameId: string,
   realmId: string,
-  input: CreateBuildingInput,
-  options: { database?: DatabaseExecutor; idGenerator?: IdGenerator } = {},
-) {
-  const database = options.database ?? defaultDb;
-  const settlement = loadSettlement(database, gameId, input.settlementId);
-  if (input.settlementId && !settlement) {
-    throw new RuleValidationError('Settlement not found', 404, 'settlement_not_found', { settlementId: input.settlementId });
-  }
-
-  const derivedTerritoryId = settlement?.territoryId ?? input.territoryId ?? null;
-  const territory = loadTerritory(database, gameId, derivedTerritoryId);
-  if (derivedTerritoryId && !territory) {
-    throw new RuleValidationError('Territory not found', 404, 'territory_not_found', { territoryId: derivedTerritoryId, gameId });
+  settlement: PlacementSettlement | null,
+  territoryId: string | null,
+  locationDetails: Record<string, unknown>,
+): BuildingPreparationContext {
+  const territory = loadTerritory(database, gameId, territoryId);
+  if (territoryId && !territory) {
+    throw new RuleValidationError('Territory not found', 404, 'territory_not_found', { territoryId, gameId });
   }
 
   const effectiveRealmId = settlement?.realmId ?? territory?.realmId ?? null;
@@ -663,11 +658,7 @@ export function prepareRealmBuildingCreation(
       'Building placement must target a settlement or territory owned by the realm',
       403,
       'building_location_not_owned',
-      {
-        realmId,
-        settlementId: input.settlementId ?? null,
-        territoryId: derivedTerritoryId,
-      },
+      { realmId, ...locationDetails },
     );
   }
 
@@ -684,16 +675,74 @@ export function prepareRealmBuildingCreation(
       .all()
     : [];
 
-  return prepareBuildingCreation({
-    ...input,
-    territoryId: derivedTerritoryId,
-  }, {
-    gameId,
-    settlement,
-    territory,
-    existingBuildings,
-    ...ruleAccess,
-  }, options.idGenerator);
+  return { gameId, settlement, territory, existingBuildings, ...ruleAccess };
+}
+
+export function loadSettlementBuildingPreparer(
+  gameId: string,
+  realmId: string,
+  settlementId: string,
+  database: DatabaseExecutor = defaultDb,
+) {
+  return bindRuleOptionContext(() => {
+    const settlement = loadSettlement(database, gameId, settlementId);
+    if (!settlement) {
+      throw new RuleValidationError('Settlement not found', 404, 'settlement_not_found', { settlementId });
+    }
+    const { territoryId } = settlement;
+    const context = loadOwnedBuildingContext(database, gameId, realmId, settlement, territoryId, { settlementId, territoryId });
+    return (input: Pick<CreateBuildingInput, 'type' | 'material'>) => (
+      prepareBuildingCreation({ ...input, settlementId, territoryId }, context)
+    );
+  });
+}
+
+function assertBuildingCanUpgrade(building: typeof buildings.$inferSelect) {
+  if (building.constructionTurnsRemaining > 0) {
+    throw new RuleValidationError(
+      'Buildings already under construction cannot be upgraded',
+      409,
+      'building_upgrade_in_progress',
+      { buildingId: building.id },
+    );
+  }
+}
+
+export function loadSettlementBuildingUpgradePreparer(
+  gameId: string,
+  realmId: string,
+  settlementId: string,
+  buildingId: string,
+  database: DatabaseExecutor = defaultDb,
+) {
+  return bindRuleOptionContext(() => {
+    const building = database.select().from(buildings)
+      .where(and(eq(buildings.id, buildingId), eq(buildings.settlementId, settlementId)))
+      .get();
+    if (!building) {
+      throw new RuleValidationError('Building not found', 404, 'building_not_found', { buildingId });
+    }
+    return loadBuildingUpgradePreparer(database, gameId, realmId, building);
+  });
+}
+
+function loadBuildingUpgradePreparer(
+  database: DatabaseExecutor,
+  gameId: string,
+  realmId: string,
+  building: typeof buildings.$inferSelect,
+) {
+  const buildingId = building.id;
+  assertBuildingCanUpgrade(building);
+
+  const settlement = loadSettlement(database, gameId, building.settlementId);
+  if (building.settlementId && !settlement) {
+    throw new RuleValidationError('Settlement not found', 404, 'settlement_not_found', { settlementId: building.settlementId });
+  }
+
+  const territoryId = settlement?.territoryId ?? building.territoryId ?? null;
+  const context = loadOwnedBuildingContext(database, gameId, realmId, settlement, territoryId, { buildingId });
+  return (targetType: string) => prepareBuildingUpgradeFromContext({ buildingId, targetType }, context, building);
 }
 
 export function prepareRealmBuildingUpgrade(
@@ -711,56 +760,8 @@ export function prepareRealmBuildingUpgrade(
     throw new RuleValidationError('Building not found', 404, 'building_not_found', { buildingId: input.buildingId });
   }
 
-  if (currentBuilding.constructionTurnsRemaining > 0) {
-    throw new RuleValidationError(
-      'Buildings already under construction cannot be upgraded',
-      409,
-      'building_upgrade_in_progress',
-      { buildingId: currentBuilding.id },
-    );
-  }
-
-  const settlement = loadSettlement(database, gameId, currentBuilding.settlementId);
-  if (currentBuilding.settlementId && !settlement) {
-    throw new RuleValidationError('Settlement not found', 404, 'settlement_not_found', { settlementId: currentBuilding.settlementId });
-  }
-
-  const territoryId = settlement?.territoryId ?? currentBuilding.territoryId ?? null;
-  const territory = loadTerritory(database, gameId, territoryId);
-  if (territoryId && !territory) {
-    throw new RuleValidationError('Territory not found', 404, 'territory_not_found', { territoryId, gameId });
-  }
-
-  const effectiveRealmId = settlement?.realmId ?? territory?.realmId ?? null;
-  if (!effectiveRealmId || effectiveRealmId !== realmId) {
-    throw new RuleValidationError(
-      'Building placement must target a settlement or territory owned by the realm',
-      403,
-      'building_location_not_owned',
-      { realmId, buildingId: input.buildingId },
-    );
-  }
-
-  const ruleAccess = loadRealmRuleAccess(database, gameId, effectiveRealmId);
-  const existingBuildings = settlement
-    ? database.select({
-      id: buildings.id,
-      type: buildings.type,
-      takesBuildingSlot: buildings.takesBuildingSlot,
-      constructionTurnsRemaining: buildings.constructionTurnsRemaining,
-    })
-      .from(buildings)
-      .where(eq(buildings.settlementId, settlement.id))
-      .all()
-    : [];
-
-  return prepareBuildingUpgradeFromContext(input, {
-    gameId,
-    settlement,
-    territory,
-    existingBuildings,
-    ...ruleAccess,
-  }, currentBuilding);
+  const prepare = loadBuildingUpgradePreparer(database, gameId, realmId, currentBuilding);
+  return prepare(input.targetType);
 }
 
 export function upgradeBuilding(

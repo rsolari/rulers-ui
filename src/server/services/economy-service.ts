@@ -11,7 +11,7 @@ import { deriveReportStatus, resolveAutomatedFinancialAction } from '@/server/se
 import { createTurnEventService } from '@/server/services/turn-event-service';
 import type { FinancialAction, Season, SettlementSize, WinterUnrestLocationOption } from '@/domain/types';
 import { creditGosTurnIncome } from '@/server/services/gos-income';
-import { type LoadedEconomyState, loadGameEconomyState } from '@/server/services/economy-state';
+import { type LoadedEconomyState, loadGameEconomyState, loadProjectionTradeInputs } from '@/server/services/economy-state';
 
 function getRealmOpenTurmoilEvent(eventRows: Array<typeof turnEvents.$inferSelect>, realmId: string) {
   return eventRows.find((event) =>
@@ -274,14 +274,9 @@ function resolveSettlementGrowth(
 
 export function createEconomyService(database: DB = defaultDb) {
   function getEconomyProjection(gameId: string, realmId: string) {
-    const state = loadGameEconomyState(database, gameId);
+    const state = loadGameEconomyState(database, gameId, undefined, false, realmId);
     if (!state) return null;
-    const tradeResolution = resolveTradeNetwork(state.economyRealms, {
-      currentYear: state.game.currentYear,
-      currentSeason: state.game.currentSeason as Season,
-    });
-
-    const realm = state.economyRealms.find((candidate) => candidate.id === realmId);
+    const realm = state.economyRealms[0];
     if (!realm) {
       return {
         game: state.game,
@@ -289,6 +284,10 @@ export function createEconomyService(database: DB = defaultDb) {
       };
     }
 
+    const tradeResolution = resolveTradeNetwork(loadProjectionTradeInputs(database, gameId, realm), {
+      currentYear: state.game.currentYear,
+      currentSeason: state.game.currentSeason as Season,
+    });
     const result = projectEconomyForRealm(
       realm,
       state.game.currentYear,

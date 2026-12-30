@@ -1,4 +1,5 @@
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, eq, exists, inArray, isNull, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
 import { type DatabaseExecutor } from '@/db';
 import { armies, buildings, games, guildsOrdersSocieties, gosRealmMemberships, industries, gosUnrestStates, nobles, nobleGrievances, realms, resourceSites, settlements, ships, siegeUnits, territories, tradeRoutes, troops, turnActions, turnEventAudiences, turnEvents, turnReports } from '@/db/schema';
 import { BUILDING_DEFS } from '@/domain/constants';
@@ -8,6 +9,7 @@ import { getActiveGOSUnrestSources, type GOSUnrestState } from '@/lib/gos-unrest
 import { getActiveNobleGrievanceSources, type NobleGrievanceState } from '@/lib/noble-grievance-service';
 import { mapTurnActionRowToFinancialAction } from '@/server/services/turn-financial-input';
 import { type EconomyRealmInput } from '@/domain/economy';
+import type { TradeRealmInput, TradeRouteInput, TradeSettlementInput } from '@/domain/trade-types';
 import { getPaidEstateLevelsForRealm } from '@/server/services/governance';
 import { parseJson } from '@/lib/json';
 import type { FinancialAction, MonopolyProduct, ProtectedProduct, ResourceType, Season, TaxType, TradeImportSelection, ShipType, TurmoilSource } from '@/domain/types';
@@ -37,20 +39,207 @@ export interface LoadedEconomyState {
   guildIncomeByGos: Map<string, number>;
 }
 
+// Buildings and sites owned by a local GOS can earn income anywhere. Include
+// their territories and the full territories needed to apply shared food caps.
+function projectionTerritoryScope(database: DatabaseExecutor, realmId: string, ownedGos: Array<typeof guildsOrdersSocieties.$inferSelect>) {
+  const gosIds = ownedGos.map(({ id }) => id);
+  const monopolyIds: string[] = [];
+  const buildingIncomeIds: string[] = [];
+  for (const gos of ownedGos) {
+    if (gos.type === 'Guild' && gos.monopolyProduct) monopolyIds.push(gos.id);
+    if (gos.type === 'Order' || gos.type === 'Society') buildingIncomeIds.push(gos.id);
+  }
+  const membershipRealms = database.select({ id: gosRealmMemberships.realmId })
+    .from(gosRealmMemberships).where(inArray(gosRealmMemberships.gosId, monopolyIds));
+  const relatedSettlements = database.select({ id: settlements.id }).from(settlements).where(or(
+    eq(settlements.realmId, realmId),
+    monopolyIds.length ? inArray(settlements.realmId, membershipRealms) : undefined,
+    gosIds.length ? inArray(settlements.ownerGosId, gosIds) : undefined,
+  ));
+  const ownedIndustries = database.select({ id: industries.resourceSiteId }).from(industries)
+    .where(inArray(industries.ownerGosId, gosIds));
+  const relatedSiteCondition = or(
+    inArray(resourceSites.settlementId, relatedSettlements),
+    gosIds.length ? inArray(resourceSites.ownerGosId, gosIds) : undefined,
+    gosIds.length ? inArray(resourceSites.id, ownedIndustries) : undefined,
+    monopolyIds.length ? inArray(resourceSites.territoryId, database.select({ id: territories.id })
+      .from(territories).where(inArray(territories.realmId, membershipRealms))) : undefined,
+  );
+  const relatedSiteSettlements = database.select({ id: resourceSites.settlementId })
+    .from(resourceSites).where(relatedSiteCondition);
+  const ownedBuildingCondition = or(inArray(buildings.ownerGosId, buildingIncomeIds), inArray(buildings.allottedGosId, buildingIncomeIds));
+  return or(
+    eq(territories.realmId, realmId),
+    monopolyIds.length ? inArray(territories.realmId, membershipRealms) : undefined,
+    inArray(territories.id, database.select({ id: settlements.territoryId }).from(settlements).where(or(
+      inArray(settlements.id, relatedSettlements),
+      inArray(settlements.id, relatedSiteSettlements),
+      buildingIncomeIds.length ? inArray(settlements.id, database.select({ id: buildings.settlementId })
+        .from(buildings).where(ownedBuildingCondition)) : undefined,
+    ))),
+    inArray(territories.id, database.select({ id: resourceSites.territoryId }).from(resourceSites).where(relatedSiteCondition)),
+    buildingIncomeIds.length ? inArray(territories.id, database.select({ id: buildings.territoryId })
+      .from(buildings).where(ownedBuildingCondition)) : undefined,
+  );
+}
+
+function mapEconomyTradeRoute(route: typeof tradeRoutes.$inferSelect): EconomyRealmInput['tradeRoutes'][number] {
+  return {
+    id: route.id,
+    isActive: route.isActive,
+    realm1Id: route.realm1Id,
+    realm2Id: route.realm2Id,
+    settlement1Id: route.settlement1Id,
+    settlement2Id: route.settlement2Id,
+    productsExported1to2: parseJson<ResourceType[]>(route.productsExported1to2, []),
+    productsExported2to1: parseJson<ResourceType[]>(route.productsExported2to1, []),
+    protectedProducts: parseJson<ProtectedProduct[]>(route.protectedProducts, []),
+    importSelectionState: parseJson<TradeImportSelection[]>(route.importSelectionState, []),
+  };
+}
+
+export function loadProjectionTradeInputs(database: DatabaseExecutor, gameId: string, realm: EconomyRealmInput): TradeRealmInput[] {
+  const settlementIds = realm.settlements.map(({ id }) => id);
+  const touchingRoute = alias(tradeRoutes, 'touching_route');
+  const routes: TradeRouteInput[] = database.select({
+    id: tradeRoutes.id, isActive: tradeRoutes.isActive,
+    realm1Id: tradeRoutes.realm1Id, realm2Id: tradeRoutes.realm2Id,
+    settlement1Id: tradeRoutes.settlement1Id, settlement2Id: tradeRoutes.settlement2Id,
+    importSelectionState: tradeRoutes.importSelectionState,
+  }).from(tradeRoutes).where(and(eq(tradeRoutes.gameId, gameId), exists(
+    database.select({ id: touchingRoute.id }).from(touchingRoute).where(and(
+      eq(touchingRoute.gameId, gameId), eq(touchingRoute.isActive, true), or(
+        eq(touchingRoute.realm1Id, realm.id), eq(touchingRoute.realm2Id, realm.id),
+        inArray(touchingRoute.settlement1Id, settlementIds), inArray(touchingRoute.settlement2Id, settlementIds),
+      ),
+    )),
+  ))).all().map((row) => ({ ...row, importSelectionState: parseJson<TradeImportSelection[]>(row.importSelectionState, []) }));
+  if (routes.length === 0) return [realm];
+
+  const routesByDependency = new Map<string, TradeRouteInput[]>();
+  const includedRealms = new Set([realm.id]);
+  const localSettlements = new Set(settlementIds);
+  for (const route of routes) {
+    if (route.isActive && (localSettlements.has(route.settlement1Id) || localSettlements.has(route.settlement2Id))) {
+      includedRealms.add(route.realm1Id);
+      includedRealms.add(route.realm2Id);
+    }
+    const dependencies = new Set(route.importSelectionState?.map((selection) => selection.importingRealmId));
+    if (route.isActive) {
+      dependencies.add(route.realm1Id);
+      dependencies.add(route.realm2Id);
+    }
+    for (const id of dependencies) {
+      const group = routesByDependency.get(id) ?? [];
+      group.push(route);
+      routesByDependency.set(id, group);
+    }
+  }
+
+  // Previous selections can seed imports even on an inactive route. Keep its
+  // endpoints in the dependency graph so selections are replayed in campaign order.
+  const includedRoutes = new Set<string>();
+  for (const id of includedRealms) {
+    for (const route of routesByDependency.get(id) ?? []) {
+      includedRoutes.add(route.id);
+      includedRealms.add(route.realm1Id);
+      includedRealms.add(route.realm2Id);
+    }
+  }
+  const routesByRealm = new Map<string, TradeRouteInput[]>();
+  for (const route of routes) {
+    if (!includedRoutes.has(route.id)) continue;
+    for (const id of new Set([route.realm1Id, route.realm2Id])) {
+      const group = routesByRealm.get(id) ?? [];
+      group.push(route);
+      routesByRealm.set(id, group);
+    }
+  }
+  const tradeRealms = database.select({ id: realms.id, taxType: realms.taxType }).from(realms)
+    .where(and(eq(realms.gameId, gameId), inArray(realms.id, [...includedRealms])))
+    .orderBy(sql`${realms}.rowid`).all();
+  const partners = tradeRealms.filter(({ id }) => id !== realm.id);
+  if (partners.length === 0) return [{ ...realm, tradeRoutes: routesByRealm.get(realm.id) ?? [] }];
+
+  // The same settlement and industry ordering as the campaign loader matters for
+  // product and tie-break ordering. Trade only needs location and production columns.
+  const campaignTerritories = database.select({ id: territories.id }).from(territories).where(eq(territories.gameId, gameId));
+  const partnerSettlements = database.select({ id: settlements.id, realmId: settlements.realmId }).from(settlements)
+    .where(and(eq(settlements.kind, 'settlement'), inArray(settlements.realmId, partners.map(({ id }) => id)),
+      inArray(settlements.territoryId, campaignTerritories)))
+    .orderBy(settlements.territoryId, sql`${settlements}.rowid`).all();
+  const sites = partnerSettlements.length === 0 ? [] : database.select({
+    id: resourceSites.id, settlementId: resourceSites.settlementId, resourceType: resourceSites.resourceType,
+  }).from(resourceSites).where(and(inArray(resourceSites.settlementId, partnerSettlements.map(({ id }) => id)),
+    inArray(resourceSites.territoryId, campaignTerritories)))
+    .orderBy(resourceSites.territoryId, sql`${resourceSites}.rowid`).all();
+  const industryRows = sites.length === 0 ? [] : database.select({
+    resourceSiteId: industries.resourceSiteId, outputProduct: industries.outputProduct, quality: industries.quality, ingredients: industries.ingredients,
+  }).from(industries).where(inArray(industries.resourceSiteId, sites.map(({ id }) => id))).all();
+  const industryBySite = new Map<string, (typeof industryRows)[number]>();
+  for (const industry of industryRows) {
+    if (!industryBySite.has(industry.resourceSiteId)) industryBySite.set(industry.resourceSiteId, industry);
+  }
+  const settlementsById = new Map<string, TradeSettlementInput>();
+  const settlementsByRealm = new Map<string, TradeSettlementInput[]>();
+  for (const { id, realmId } of partnerSettlements) {
+    const settlement: TradeSettlementInput = { id, resourceSites: [] };
+    settlementsById.set(id, settlement);
+    const group = settlementsByRealm.get(realmId!) ?? [];
+    group.push(settlement);
+    settlementsByRealm.set(realmId!, group);
+  }
+  for (const site of sites) {
+    const industry = industryBySite.get(site.id);
+    settlementsById.get(site.settlementId!)!.resourceSites.push({
+      resourceType: site.resourceType,
+      industry: industry ? {
+        outputProduct: industry.outputProduct,
+        quality: industry.quality as 'Basic' | 'HighQuality',
+        ingredients: parseJson<ResourceType[]>(industry.ingredients, []),
+      } : null,
+    });
+  }
+  return tradeRealms.map(({ id, taxType }) => ({
+    id,
+    taxType: taxType as TaxType,
+    settlements: id === realm.id ? realm.settlements : settlementsByRealm.get(id) ?? [],
+    tradeRoutes: routesByRealm.get(id) ?? [],
+  }));
+}
+
 export function loadGameEconomyState(
   database: DatabaseExecutor,
   gameId: string,
   financialActionStatuses: Array<typeof turnActions.$inferSelect['status']> = ['draft', 'submitted', 'pending', 'resolved'],
   onlyEconomyActions = false,
+  projectionRealmId?: string,
 ): LoadedEconomyState | null {
   const game = database.select().from(games).where(eq(games.id, gameId)).get();
   if (!game) return null;
   const currentSeason = game.currentSeason as Season;
 
-  const realmRows = database.select().from(realms).where(eq(realms.gameId, gameId)).all();
-  const territoryRows = database.select().from(territories).where(eq(territories.gameId, gameId)).all();
-  const territoryIds = territoryRows.map((territory) => territory.id);
+  const realmRows = database.select().from(realms).where(and(
+    eq(realms.gameId, gameId),
+    projectionRealmId === undefined ? undefined : eq(realms.id, projectionRealmId),
+  )).all();
   const realmIds = realmRows.map((realm) => realm.id);
+  const gosRows = realmIds.length > 0
+    ? database.select({ realmId: gosRealmMemberships.realmId, isOwner: gosRealmMemberships.isOwner, gos: guildsOrdersSocieties })
+      .from(gosRealmMemberships)
+      .innerJoin(guildsOrdersSocieties, eq(gosRealmMemberships.gosId, guildsOrdersSocieties.id))
+      .where(inArray(gosRealmMemberships.realmId, realmIds))
+      .all()
+    : [];
+  const ownedGos: Array<typeof guildsOrdersSocieties.$inferSelect> = [];
+  for (const { isOwner, gos } of gosRows) {
+    if (isOwner) ownedGos.push(gos);
+  }
+  const territoryRows = projectionRealmId !== undefined && realmRows.length === 0 ? [] : database.select().from(territories).where(and(
+    eq(territories.gameId, gameId),
+    projectionRealmId === undefined ? undefined : projectionTerritoryScope(database, projectionRealmId, ownedGos),
+  )).all();
+  const territoryIds = territoryRows.map((territory) => territory.id);
 
   const settlementRows = territoryIds.length > 0
     ? database.select().from(settlements).where(inArray(settlements.territoryId, territoryIds)).all()
@@ -83,7 +272,7 @@ export function loadGameEconomyState(
     ? database.select().from(troops).where(inArray(troops.realmId, realmIds)).all()
     : [];
 
-  const armyRows = realmIds.length > 0
+  const armyRows = projectionRealmId === undefined && realmIds.length > 0
     ? database.select().from(armies).where(inArray(armies.realmId, realmIds)).all()
     : [];
 
@@ -99,16 +288,6 @@ export function loadGameEconomyState(
     ? database.select().from(nobles).where(inArray(nobles.realmId, realmIds)).all()
     : [];
 
-  const gosRows = realmIds.length > 0
-    ? database.select({
-      realmId: gosRealmMemberships.realmId,
-      gos: guildsOrdersSocieties,
-    })
-      .from(gosRealmMemberships)
-      .innerJoin(guildsOrdersSocieties, eq(gosRealmMemberships.gosId, guildsOrdersSocieties.id))
-      .where(inArray(gosRealmMemberships.realmId, realmIds))
-      .all()
-    : [];
   const nobleGrievanceRows = realmIds.length > 0
     ? database.select().from(nobleGrievances).where(inArray(nobleGrievances.realmId, realmIds)).all()
     : [];
@@ -116,22 +295,46 @@ export function loadGameEconomyState(
     ? database.select().from(gosUnrestStates).where(inArray(gosUnrestStates.realmId, realmIds)).all()
     : [];
 
-  const tradeRouteRows = database.select().from(tradeRoutes).where(eq(tradeRoutes.gameId, gameId)).all();
+  const tradeRouteRows = projectionRealmId === undefined
+    ? database.select().from(tradeRoutes).where(eq(tradeRoutes.gameId, gameId)).all()
+    : [];
 
   const reportRows = database.select().from(turnReports).where(and(
     eq(turnReports.gameId, gameId),
     eq(turnReports.year, game.currentYear),
     eq(turnReports.season, currentSeason),
+    projectionRealmId === undefined ? undefined : eq(turnReports.realmId, projectionRealmId),
   )).all();
-  const actionRows = database.select().from(turnActions).where(and(
+  const actionQuery = database.select().from(turnActions).where(and(
     eq(turnActions.gameId, gameId),
     eq(turnActions.year, game.currentYear),
     eq(turnActions.season, currentSeason),
+    projectionRealmId === undefined ? undefined : and(
+      eq(turnActions.realmId, projectionRealmId),
+      eq(turnActions.kind, 'financial'),
+      inArray(turnActions.status, financialActionStatuses),
+    ),
+  ));
+  // Realm predicates can select a different index. Retain the campaign turn
+  // index's relative order for action ledgers, modifiers and event selection.
+  const actionRows = (projectionRealmId === undefined ? actionQuery : actionQuery.orderBy(
+    turnActions.status, turnActions.kind, sql`${turnActions}.rowid`,
   )).all();
-  const eventRows = database.select().from(turnEvents).where(and(
+  const eventQuery = database.select().from(turnEvents).where(and(
     eq(turnEvents.gameId, gameId),
     eq(turnEvents.year, game.currentYear),
     eq(turnEvents.season, currentSeason),
+    projectionRealmId === undefined ? undefined : or(
+      eq(turnEvents.realmId, projectionRealmId),
+      and(eq(turnEvents.kind, 'gm_event'), or(
+        isNull(turnEvents.realmId),
+        inArray(turnEvents.id, database.select({ id: turnEventAudiences.eventId })
+          .from(turnEventAudiences).where(eq(turnEventAudiences.realmId, projectionRealmId))),
+      )),
+    ),
+  ));
+  const eventRows = (projectionRealmId === undefined ? eventQuery : eventQuery.orderBy(
+    turnEvents.status, sql`${turnEvents}.rowid`,
   )).all();
   const eventIds = eventRows.map((event) => event.id);
   const audiencesByEvent = eventIds.length > 0
@@ -362,7 +565,9 @@ export function loadGameEconomyState(
     modifiersByRealm.set(realm.id, [...globalModifiers, ...realmModifiers]);
   }
 
-  const guildIncomeByGos = computeGuildIncomeMap(database, gameId);
+  const guildIncomeByGos = computeGuildIncomeMap(database, gameId, {
+    territoryRows, settlementRows, buildingRows, resourceSiteRows, industryRows,
+  }, ownedGos);
 
   const economyRealms: EconomyRealmInput[] = realmRows.map((realm) => {
     const realmSettlements = settlementsByRealm.get(realm.id) ?? [];
@@ -487,19 +692,8 @@ export function loadGameEconomyState(
       isPrisoner: noble.isPrisoner,
     })),
       tradeRoutes: tradeRouteRows
-      .filter((route) => route.realm1Id === realm.id || route.realm2Id === realm.id)
-      .map((route) => ({
-        id: route.id,
-        isActive: route.isActive,
-        realm1Id: route.realm1Id,
-        realm2Id: route.realm2Id,
-        settlement1Id: route.settlement1Id,
-        settlement2Id: route.settlement2Id,
-        productsExported1to2: parseJson<ResourceType[]>(route.productsExported1to2, []),
-        productsExported2to1: parseJson<ResourceType[]>(route.productsExported2to1, []),
-        protectedProducts: parseJson<ProtectedProduct[]>(route.protectedProducts, []),
-        importSelectionState: parseJson<TradeImportSelection[]>(route.importSelectionState, []),
-      })),
+        .filter((route) => route.realm1Id === realm.id || route.realm2Id === realm.id)
+        .map(mapEconomyTradeRoute),
     guildsOrdersSocieties: (gosByRealm.get(realm.id) ?? []).map((gos) => ({
       id: gos.id,
       name: gos.name,

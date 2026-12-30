@@ -3,14 +3,53 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SettlementMarker } from '@/components/map/SettlementMarker';
 import { terrainFill } from '@/components/map/terrain-colors';
-import { computeTerritoryBorderSegments, computeViewBox, hexToPixel, hexVertices } from '@/components/map/hex-utils';
-import { computeRiverPaths, type RiverHexInput } from '@/components/map/river-utils';
-import type { TerritoryMapData } from '@/lib/maps/territory-map';
+import {
+  computeTerritoryBorderSegments,
+  computeViewBox,
+  hexToPixel,
+  hexVertices,
+  type PixelPoint,
+  type TerritoryBorderSegment,
+  type ViewBox,
+} from '@/components/map/hex-utils';
+import { computeRiverPaths, type RiverHexInput, type RiverPath } from '@/components/map/river-utils';
+import { getTerritoryMapContext, type TerritoryMapData, type TerritoryMapHexData } from '@/lib/maps/territory-map';
 
 const HEX_SIZE_BY_VARIANT = {
   compact: 16,
   full: 22,
 } as const;
+
+interface TerritoryView {
+  viewBox: ViewBox;
+  hexRenderData: Array<{ hex: TerritoryMapHexData; center: PixelPoint; points: string }>;
+  borderSegments: TerritoryBorderSegment[];
+  riverPaths: RiverPath[];
+}
+
+interface WorldGeometry {
+  hexPixels: Map<string, PixelPoint>;
+  borderSegments: TerritoryBorderSegment[];
+  fullView?: TerritoryView;
+}
+
+const geometryByWorld = new WeakMap<TerritoryMapHexData[], Map<number, WorldGeometry>>();
+
+function getWorldGeometry(hexes: TerritoryMapHexData[], hexSize: number) {
+  let bySize = geometryByWorld.get(hexes);
+  if (!bySize) {
+    bySize = new Map();
+    geometryByWorld.set(hexes, bySize);
+  }
+  let geometry = bySize.get(hexSize);
+  if (!geometry) {
+    const hexPixels = new Map<string, PixelPoint>();
+    for (const hex of hexes) hexPixels.set(hex.id, hexToPixel(hex.q, hex.r, hexSize));
+    geometry = { hexPixels, borderSegments: computeTerritoryBorderSegments(hexes, hexPixels, hexSize) };
+    bySize.set(hexSize, geometry);
+  }
+  return geometry;
+}
 
 export interface TerritoryMapPlacement {
   id: string;
@@ -53,28 +92,22 @@ export function TerritoryHexMap({
     () => new Set(selectableHexIds ?? data.selectableHexIds),
     [data.selectableHexIds, selectableHexIds]
   );
-  const visibleTerritoryIds = useMemo(
-    () => new Set(
-      data.hexes
-        .filter((hex) => hex.isTerritoryHex || hex.isNeighborTerritoryHex)
-        .map((hex) => hex.territoryId)
-        .filter((territoryId): territoryId is string => Boolean(territoryId))
-    ),
-    [data.hexes]
-  );
+  const { hexes, territoryId } = data;
   const { viewBox, hexRenderData, borderSegments, riverPaths } = useMemo(() => {
-    const hexPixels = new Map(data.hexes.map((hex) => [hex.id, hexToPixel(hex.q, hex.r, hexSize)]));
-    const renderedHexes = showContext
-      ? data.hexes
-      : data.hexes.filter((hex) => hex.isTerritoryHex || hex.isNeighborTerritoryHex || hex.isWaterContextHex);
-    const framedHexes = showContext
-      ? data.hexes
-      : data.hexes.filter((hex) => hex.isTerritoryHex || hex.isWaterContextHex);
+    const geometry = getWorldGeometry(hexes, hexSize);
+    if (showContext && geometry.fullView) return geometry.fullView;
 
+    const context = showContext ? null : getTerritoryMapContext(hexes, territoryId);
+    const framedPoints: PixelPoint[] = [];
+    const hexRenderData: TerritoryView['hexRenderData'] = [];
     const riverHexInputs: RiverHexInput[] = [];
-    for (const hex of renderedHexes) {
-      const center = hexPixels.get(hex.id);
-      if (!center) continue;
+    for (const hex of hexes) {
+      const center = geometry.hexPixels.get(hex.id)!;
+      const inFrame = !context || hex.territoryId === territoryId || context.waterIds.has(hex.id);
+      if (inFrame) framedPoints.push(center);
+      if (!inFrame && (!hex.territoryId || !context?.visibleTerritoryIds.has(hex.territoryId))) continue;
+
+      hexRenderData.push({ hex, center, points: hexVertices(center.x, center.y, hexSize) });
       for (const feature of hex.features) {
         if (feature.featureType === 'river' && feature.riverIndex != null) {
           riverHexInputs.push({
@@ -89,26 +122,17 @@ export function TerritoryHexMap({
       }
     }
 
-    return {
-      viewBox: computeViewBox(
-        framedHexes
-          .map((hex) => hexPixels.get(hex.id))
-          .filter((point): point is NonNullable<typeof point> => Boolean(point)),
-        hexSize
-      ),
-      borderSegments: computeTerritoryBorderSegments(data.hexes, hexPixels, hexSize),
+    const view = {
+      viewBox: computeViewBox(framedPoints, hexSize),
+      borderSegments: context
+        ? geometry.borderSegments.filter((segment) => segment.territoryId && context.visibleTerritoryIds.has(segment.territoryId))
+        : geometry.borderSegments,
       riverPaths: computeRiverPaths(riverHexInputs),
-      hexRenderData: renderedHexes.map((hex) => {
-        const center = hexPixels.get(hex.id);
-
-        return {
-          ...hex,
-          center,
-          points: center ? hexVertices(center.x, center.y, hexSize) : '',
-        };
-      }),
+      hexRenderData,
     };
-  }, [data.hexes, hexSize, showContext]);
+    if (showContext) geometry.fullView = view;
+    return view;
+  }, [hexes, territoryId, hexSize, showContext]);
 
   const MIN_ZOOM = 1;
   const MAX_ZOOM = 4;
@@ -236,21 +260,11 @@ export function TerritoryHexMap({
           transition: isPanning.current ? 'none' : 'transform 0.15s ease-out',
         }}
       >
-        {hexRenderData.map((hex) => {
-          if (!hex.center) {
-            return null;
-          }
-
-          if (!showContext && !hex.isTerritoryHex && !hex.isNeighborTerritoryHex && !hex.isWaterContextHex) {
-            return null;
-          }
-
+        {hexRenderData.map(({ hex, center, points }) => {
           const isSelectable = selectableHexIdSet.has(hex.id);
           const isSelected = selectedHexId === hex.id;
           const placement = placementByHexId.get(hex.id) ?? null;
-          const isContextHex = showContext
-            ? !hex.isTerritoryHex
-            : hex.isNeighborTerritoryHex;
+          const isContextHex = hex.territoryId !== territoryId && (showContext || hex.territoryId !== null);
 
           return (
             <g
@@ -260,7 +274,7 @@ export function TerritoryHexMap({
               onClick={isSelectable && onHexSelect ? () => onHexSelect(hex.id) : undefined}
             >
               <polygon
-                points={hex.points}
+                points={points}
                 fill={isContextHex && hex.hexKind !== 'water' ? '#d3cec3' : terrainFill(hex)}
                 fillOpacity={isContextHex && hex.hexKind !== 'water' ? 0.42 : isContextHex ? 0.6 : 1}
                 stroke={isContextHex ? 'rgba(90, 82, 72, 0.18)' : isSelectable ? 'rgba(58, 42, 30, 0.32)' : 'rgba(58, 42, 30, 0.2)'}
@@ -269,7 +283,7 @@ export function TerritoryHexMap({
               />
               {isSelectable && onHexSelect ? (
                 <polygon
-                  points={hex.points}
+                  points={points}
                   fill={isSelected ? 'rgba(196, 144, 0, 0.18)' : 'transparent'}
                   stroke={isSelected ? '#c49000' : 'rgba(196, 144, 0, 0.18)'}
                   strokeWidth={isSelected ? 2.4 : 1}
@@ -279,11 +293,11 @@ export function TerritoryHexMap({
               ) : null}
               {placement ? (
                 <g pointerEvents="none">
-                  <SettlementMarker x={hex.center.x} y={hex.center.y} size={placement.size} kind={placement.kind} fill={placement.fill} hexSize={hexSize} />
+                  <SettlementMarker x={center.x} y={center.y} size={placement.size} kind={placement.kind} fill={placement.fill} hexSize={hexSize} />
                   {variant === 'full' ? (
                     <text
-                      x={hex.center.x}
-                      y={hex.center.y - hexSize * 0.9}
+                      x={center.x}
+                      y={center.y - hexSize * 0.9}
                       fill="#4a3728"
                       fontSize="7"
                       fontWeight="700"
@@ -299,11 +313,7 @@ export function TerritoryHexMap({
         })}
 
         {borderSegments.map((segment, index) => {
-          const isFocusedBorder = segment.territoryId === data.territoryId;
-
-          if (!showContext && (!segment.territoryId || !visibleTerritoryIds.has(segment.territoryId))) {
-            return null;
-          }
+          const isFocusedBorder = segment.territoryId === territoryId;
 
           return (
             <path

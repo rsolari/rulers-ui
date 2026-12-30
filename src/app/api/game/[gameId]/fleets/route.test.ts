@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fleets } from '@/db/schema';
+import type * as rulesContext from '@/server/services/rules-context';
 
 const dbMocks = vi.hoisted(() => {
   const dbGet = vi.fn();
@@ -46,12 +47,14 @@ const mapMocks = vi.hoisted(() => ({
 vi.mock('@/server/services/maps', () => mapMocks);
 
 const ruleActionMocks = vi.hoisted(() => ({
-  prepareRealmShipConstruction: vi.fn(),
-  isRuleValidationError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'code' in error && 'status' in error),
+  loadRealmSettlementPlacements: vi.fn(),
+  loadRealmRuleAccess: vi.fn(),
 }));
 
-vi.mock('@/server/services/rules-naval', () => ruleActionMocks);
-vi.mock('@/server/services/rules-context', () => ruleActionMocks);
+vi.mock('@/server/services/rules-context', async (importOriginal) => ({
+  ...(await importOriginal<typeof rulesContext>()),
+  ...ruleActionMocks,
+}));
 
 const recomputeGameInitStateMock = vi.hoisted(() => vi.fn());
 vi.mock('@/server/services/game-init-state', () => ({
@@ -71,7 +74,8 @@ describe('/api/game/[gameId]/fleets', () => {
     uuidMock.mockReset();
     authMocks.requireOwnedRealmAccess.mockReset();
     mapMocks.getDefaultFleetHexId.mockReset();
-    ruleActionMocks.prepareRealmShipConstruction.mockReset();
+    ruleActionMocks.loadRealmSettlementPlacements.mockReset();
+    ruleActionMocks.loadRealmRuleAccess.mockReset();
     recomputeGameInitStateMock.mockReset();
     dbMocks.where.mockImplementation(() => ({ get: dbMocks.dbGet }));
     dbMocks.from.mockImplementation(() => ({ where: dbMocks.where }));
@@ -94,8 +98,8 @@ describe('/api/game/[gameId]/fleets', () => {
       .mockResolvedValueOnce([
         { id: 'ship-1', realmId: 'realm-player', type: 'Galley' },
       ])
-      .mockResolvedValueOnce([
-        { id: 'settlement-1' },
+      .mockReturnValueOnce([
+        { settlementId: 'settlement-1', type: 'Port' },
       ]);
     const where = vi.fn(() => ({ all: dbAll, get: dbMocks.dbGet }));
     const from = vi.fn(() => ({ where }));
@@ -106,17 +110,18 @@ describe('/api/game/[gameId]/fleets', () => {
       realmId: 'realm-player',
       session: { gameId: 'game-1', role: 'player', realmId: 'realm-player' },
     });
-    ruleActionMocks.prepareRealmShipConstruction.mockImplementation(
-      (_gameId: string, _realmId: string, input: { type: string }) => {
-        if (input.type === 'Galleon') {
-          throw { status: 409, code: 'ship_prerequisite_unmet' };
-        }
-
-        return {
-          cost: { usesTradeAccess: input.type === 'Caravel' },
-        };
+    ruleActionMocks.loadRealmSettlementPlacements.mockReturnValue([
+      {
+        settlement: { id: 'settlement-1', territoryId: 'territory-1', realmId: 'realm-player' },
+        territory: { id: 'territory-1', hasSeaAccess: true },
       },
-    );
+    ]);
+    ruleActionMocks.loadRealmRuleAccess.mockReturnValue({
+      localBuildings: ['Port'],
+      tradedBuildings: ['CannonFoundry'],
+      localTechnicalKnowledge: [],
+      tradedTechnicalKnowledge: [],
+    });
 
     const response = await GET(
       new Request('http://localhost/api/game/game-1/fleets?realmId=realm-player'),

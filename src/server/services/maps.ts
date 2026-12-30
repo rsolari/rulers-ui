@@ -1,23 +1,30 @@
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import 'server-only';
+import { and, asc, eq, getTableColumns, isNull } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
-import type { DatabaseExecutor } from '@/db';
+import type { DatabaseExecutor, Transaction } from '@/db';
 import { gameMaps, mapHexFeatures, mapHexes, settlements } from '@/db/schema';
-import { WORLD_V1_MAP_DEFINITION } from '@/lib/maps/definitions/world-v1';
 import { getHexCoordKey, HEX_DIRECTIONS } from '@/domain/hex-coordinates';
-import { buildCuratedTerritoryMapData } from '@/lib/maps/territory-map';
-import type { CuratedMapDefinition, CuratedMapTerritoryDefinition } from '@/lib/maps/types';
+import type { CuratedSetupMap, CuratedSetupTerritory } from '@/lib/maps/territory-map';
+import type { CuratedMapDefinition, CuratedMapFeatureDefinition } from '@/lib/maps/types';
 
-const CURATED_MAP_DEFINITIONS: Record<string, CuratedMapDefinition> = {
-  [WORLD_V1_MAP_DEFINITION.key]: WORLD_V1_MAP_DEFINITION,
+export const DEFAULT_CURATED_MAP_KEY = 'world-v1';
+
+const CURATED_MAP_LOADERS = {
+  [DEFAULT_CURATED_MAP_KEY]: () => import('@/lib/maps/definitions/world-v1')
+    .then<CuratedMapDefinition>(({ WORLD_V1_MAP_DEFINITION }) => WORLD_V1_MAP_DEFINITION),
 };
+const curatedMapDefinitions = new Map<string, Promise<CuratedMapDefinition>>();
+let curatedSetupMaps: Promise<CuratedSetupMap[]> | undefined;
 
-export const DEFAULT_CURATED_MAP_KEY = WORLD_V1_MAP_DEFINITION.key;
-
-export function isCuratedMapKey(key: string) {
-  return Object.hasOwn(CURATED_MAP_DEFINITIONS, key);
+export function isCuratedMapKey(key: string): key is keyof typeof CURATED_MAP_LOADERS {
+  return Object.hasOwn(CURATED_MAP_LOADERS, key);
 }
 
-type MapWriteDatabase = Pick<DatabaseExecutor, 'insert'>;
+// Stay within SQLite's historical 999-variable limit even on builds that allow more.
+const SQLITE_PARAMETER_LIMIT = 999;
+const HEX_BATCH_SIZE = Math.floor(SQLITE_PARAMETER_LIMIT / Object.keys(getTableColumns(mapHexes)).length);
+const FEATURE_BATCH_SIZE = Math.floor(SQLITE_PARAMETER_LIMIT / Object.keys(getTableColumns(mapHexFeatures)).length);
+
 type MapReadDatabase = Pick<DatabaseExecutor, 'select'>;
 
 export interface ImportedCuratedGameMap {
@@ -88,61 +95,82 @@ export function validateCuratedMapDefinition(definition: CuratedMapDefinition) {
   return definition;
 }
 
-export function getCuratedMapDefinition(mapKey = DEFAULT_CURATED_MAP_KEY) {
+export async function getCuratedMapDefinition(mapKey = DEFAULT_CURATED_MAP_KEY): Promise<CuratedMapDefinition> {
   if (!isCuratedMapKey(mapKey)) {
     throw new Error(`Unknown curated map key "${mapKey}".`);
   }
 
-  return validateCuratedMapDefinition(CURATED_MAP_DEFINITIONS[mapKey]);
+  let definition = curatedMapDefinitions.get(mapKey);
+  if (!definition) {
+    definition = CURATED_MAP_LOADERS[mapKey]().then(validateCuratedMapDefinition);
+    curatedMapDefinitions.set(mapKey, definition);
+  }
+  return definition;
 }
 
-function getCuratedMapTerritories(mapKey = DEFAULT_CURATED_MAP_KEY): CuratedMapTerritoryDefinition[] {
-  return getCuratedMapDefinition(mapKey).territories;
-}
-
-export function listCuratedMapDefinitions() {
-  return Object.values(CURATED_MAP_DEFINITIONS).map((definition) => ({
+function buildCuratedSetupMap(definition: CuratedMapDefinition): CuratedSetupMap {
+  const suggestedStarts = new Map<string, string>();
+  for (const start of definition.suggestedStarts ?? []) {
+    if (!suggestedStarts.has(start.territoryKey)) {
+      suggestedStarts.set(start.territoryKey, getHexCoordKey(start.hex.q, start.hex.r));
+    }
+  }
+  const territories: CuratedSetupTerritory[] = definition.territories.map((territory) => ({
+    ...territory,
+    suggestedStartHexId: suggestedStarts.get(territory.key) ?? null,
+    selectableHexIds: [],
+  }));
+  const territoriesByKey = new Map(territories.map((territory) => [territory.key, territory]));
+  const hexes = definition.hexes.map((hex) => {
+    const id = getHexCoordKey(hex.q, hex.r);
+    if (hex.kind === 'land') territoriesByKey.get(hex.territoryKey)?.selectableHexIds.push(id);
+    return {
+      id,
+      q: hex.q,
+      r: hex.r,
+      hexKind: hex.kind,
+      waterKind: hex.kind === 'water' ? hex.waterKind : null,
+      terrainType: hex.kind === 'land' ? hex.terrainType : null,
+      territoryId: hex.kind === 'land' ? hex.territoryKey : null,
+      features: hex.features?.map((feature) => ({
+        featureType: feature.type,
+        name: feature.name ?? null,
+        riverIndex: (feature.metadata?.riverIndex as number) ?? null,
+      })) ?? [],
+    };
+  });
+  return {
     key: definition.key,
     name: definition.name,
     version: definition.version,
-    territories: definition.territories,
-    territoryMaps: definition.territories.map((territory) => buildCuratedTerritoryMapData(
-      definition,
-      territory.key,
-      territory.name
-    )),
-    territoryCount: definition.territories.length,
-  }));
+    territoryCount: territories.length,
+    territories,
+    hexes,
+  };
 }
 
-export function getActiveCuratedMapTerritories(mapKey: string, territoryCount: number) {
-  const territories = getCuratedMapTerritories(mapKey);
-
-  if (territoryCount > territories.length) {
-    throw new Error(`Map "${mapKey}" supports at most ${territories.length} territories.`);
-  }
-
-  return territories.slice(0, territoryCount);
+export function listCuratedMapDefinitions() {
+  return curatedSetupMaps ??= Promise.all(Object.keys(CURATED_MAP_LOADERS).map(async (key) => (
+    buildCuratedSetupMap(await getCuratedMapDefinition(key))
+  )));
 }
 
+// Setup owns the transaction so that a failure after import also rolls back the map.
 export function importCuratedGameMap(
-  database: MapWriteDatabase,
+  tx: Transaction,
   {
     gameId,
-    mapKey,
+    definition,
     territoryIdsByKey,
   }: {
     gameId: string;
-    mapKey?: string;
+    definition: CuratedMapDefinition;
     territoryIdsByKey: Record<string, string>;
   },
 ): ImportedCuratedGameMap {
-  const resolvedMapKey = mapKey ?? DEFAULT_CURATED_MAP_KEY;
-  const definition = getCuratedMapDefinition(resolvedMapKey);
-  const activeTerritoryKeys = new Set(Object.keys(territoryIdsByKey));
   const gameMapId = uuid();
 
-  database.insert(gameMaps).values({
+  tx.insert(gameMaps).values({
     id: gameMapId,
     gameId,
     mapKey: definition.key,
@@ -152,16 +180,42 @@ export function importCuratedGameMap(
 
   const territoryHexIds = new Map<string, string[]>();
   const hexIdsByCoordKey = new Map<string, string>();
+  const hexBatch: (typeof mapHexes.$inferInsert)[] = [];
+  const featureBatch: (typeof mapHexFeatures.$inferInsert)[] = [];
+  const pendingFeatures: Array<{ hexId: string; features: CuratedMapFeatureDefinition[] }> = [];
+
+  function flushFeatures() {
+    if (featureBatch.length === 0) return;
+    tx.insert(mapHexFeatures).values(featureBatch).run();
+    featureBatch.length = 0;
+  }
+
+  function flushHexes() {
+    if (hexBatch.length === 0) return;
+    tx.insert(mapHexes).values(hexBatch).run();
+    hexBatch.length = 0;
+
+    for (const { hexId, features } of pendingFeatures) {
+      for (const feature of features) {
+        featureBatch.push({
+          id: uuid(),
+          hexId,
+          featureType: feature.type,
+          name: feature.name ?? null,
+          metadata: feature.metadata ? JSON.stringify(feature.metadata) : null,
+        });
+        if (featureBatch.length === FEATURE_BATCH_SIZE) flushFeatures();
+      }
+    }
+    pendingFeatures.length = 0;
+  }
 
   for (const hex of definition.hexes) {
-    if (hex.kind === 'land' && !activeTerritoryKeys.has(hex.territoryKey)) {
-      continue;
-    }
+    if (hex.kind === 'land' && !Object.hasOwn(territoryIdsByKey, hex.territoryKey)) continue;
+    const territoryId = hex.kind === 'land' ? territoryIdsByKey[hex.territoryKey] : null;
 
     const hexId = uuid();
-    const territoryId = hex.kind === 'land' ? territoryIdsByKey[hex.territoryKey] ?? null : null;
-
-    database.insert(mapHexes).values({
+    hexBatch.push({
       id: hexId,
       gameMapId,
       q: hex.q,
@@ -170,26 +224,21 @@ export function importCuratedGameMap(
       waterKind: hex.kind === 'water' ? hex.waterKind : null,
       terrainType: hex.kind === 'land' ? hex.terrainType : null,
       territoryId,
-    }).run();
+    });
     hexIdsByCoordKey.set(getHexCoordKey(hex.q, hex.r), hexId);
 
     if (hex.kind === 'land') {
-      const hexIds = territoryHexIds.get(hex.territoryKey) ?? [];
-      hexIds.push(hexId);
-      territoryHexIds.set(hex.territoryKey, hexIds);
+      const hexIds = territoryHexIds.get(hex.territoryKey);
+      if (hexIds) hexIds.push(hexId);
+      else territoryHexIds.set(hex.territoryKey, [hexId]);
     }
 
-    for (const feature of hex.features ?? []) {
-      database.insert(mapHexFeatures).values({
-        id: uuid(),
-        hexId,
-        featureType: feature.type,
-        name: feature.name ?? null,
-        metadata: feature.metadata ? JSON.stringify(feature.metadata) : null,
-      }).run();
-    }
+    if (hex.features?.length) pendingFeatures.push({ hexId, features: hex.features });
+    if (hexBatch.length === HEX_BATCH_SIZE) flushHexes();
   }
 
+  flushHexes();
+  flushFeatures();
   return { gameMapId, territoryHexIds, hexIdsByCoordKey };
 }
 
@@ -351,7 +400,3 @@ export async function getDefaultFleetHexId(
 
   return null;
 }
-
-Object.values(CURATED_MAP_DEFINITIONS).forEach((definition) => {
-  validateCuratedMapDefinition(definition);
-});

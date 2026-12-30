@@ -25,7 +25,6 @@ const authMocks = vi.hoisted(() => {
 
 const actionMocks = vi.hoisted(() => ({
   createBuilding: vi.fn(),
-  prepareRealmBuildingCreation: vi.fn(),
   isRuleValidationError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'code' in error && 'status' in error),
 }));
 

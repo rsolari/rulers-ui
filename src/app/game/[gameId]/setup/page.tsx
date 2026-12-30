@@ -15,7 +15,8 @@ import { Select } from '@/components/ui/select';
 import { StatusPill } from '@/components/ui/status-pill';
 import {
   getPreferredTerritoryHexIds,
-  type TerritoryMapData,
+  type CuratedSetupMap,
+  type CuratedSetupTerritory,
 } from '@/lib/maps/territory-map';
 import { getApiErrorMessage, requestJson } from '@/lib/api-client';
 import { RESOURCE_RARITY } from '@/domain/constants';
@@ -106,17 +107,6 @@ interface GeneratedTerritoryEntry {
   resources: GeneratedSetupResource[];
 }
 
-interface SetupMapDefinition {
-  key: string;
-  name: string;
-  territories: Array<{
-    key: string;
-    name: string;
-    description?: string;
-  }>;
-  territoryMaps: TerritoryMapData[];
-}
-
 function createAssignments(nextTerritories: TerritoryDraft[]) {
   return nextTerritories.map((territory): AssignmentDraft => ({
     kind: territory.type === 'Neutral' ? 'neutral' : 'player',
@@ -127,7 +117,7 @@ function createAssignments(nextTerritories: TerritoryDraft[]) {
   }));
 }
 
-function buildTerritoriesFromMap(mapDefinition: SetupMapDefinition) {
+function buildTerritoriesFromMap(mapDefinition: CuratedSetupMap) {
   return mapDefinition.territories.map((territory) => ({
     name: territory.name,
     description: territory.description || '',
@@ -146,9 +136,9 @@ function createResourceId(territoryIndex: number, resourceIndex: number) {
 function applyDefaultPlacements(
   territoryIndex: number,
   resources: GeneratedResource[],
-  territoryMap: TerritoryMapData | undefined
+  mapTerritory: CuratedSetupTerritory | undefined
 ): GeneratedSetupResource[] {
-  const preferredHexIds = territoryMap ? getPreferredTerritoryHexIds(territoryMap) : [];
+  const preferredHexIds = mapTerritory ? getPreferredTerritoryHexIds(mapTerritory) : [];
 
   return resources.map((resource, resourceIndex) => ({
     ...resource,
@@ -159,14 +149,14 @@ function applyDefaultPlacements(
 
 function createGeneratedEntries(
   territories: TerritoryDraft[],
-  mapDefinition: SetupMapDefinition | null
+  mapDefinition: CuratedSetupMap | null
 ): GeneratedTerritoryEntry[] {
   return generateMap(territories, Math.random).map((entry) => ({
     territoryIndex: entry.territoryIndex,
     resources: applyDefaultPlacements(
       entry.territoryIndex,
       entry.resources,
-      mapDefinition?.territoryMaps[entry.territoryIndex]
+      mapDefinition?.territories[entry.territoryIndex]
     ),
   }));
 }
@@ -335,7 +325,7 @@ export default function SetupWizard() {
   const gameId = params.gameId as string;
 
   const [step, setStep] = useState<Step>('territories');
-  const [availableMaps, setAvailableMaps] = useState<SetupMapDefinition[]>([]);
+  const [availableMaps, setAvailableMaps] = useState<CuratedSetupMap[]>([]);
   const [selectedMapKey, setSelectedMapKey] = useState('');
   const [territories, setTerritories] = useState<TerritoryDraft[]>([]);
   const [generatedMap, setGeneratedMap] = useState<GeneratedTerritoryEntry[]>([]);
@@ -350,6 +340,13 @@ export default function SetupWizard() {
     () => availableMaps.find((entry) => entry.key === selectedMapKey) ?? null,
     [availableMaps, selectedMapKey]
   );
+
+  const territoryMaps = useMemo(() => selectedMap?.territories.map((territory) => ({
+    territoryId: territory.key,
+    territoryName: territory.name,
+    selectableHexIds: territory.selectableHexIds,
+    hexes: selectedMap.hexes,
+  })), [selectedMap]);
 
   const territoryValidation = useMemo(() => validateTerritories({
     selectedMapKey,
@@ -407,7 +404,7 @@ export default function SetupWizard() {
           return;
         }
 
-        const nextMaps = Array.isArray(data) ? data as SetupMapDefinition[] : [];
+        const nextMaps = Array.isArray(data) ? data as CuratedSetupMap[] : [];
         setAvailableMaps(nextMaps);
 
         const initialMap = nextMaps[0];
@@ -595,7 +592,7 @@ export default function SetupWizard() {
 
   function rerollTerritory(territoryIndex: number) {
     const territory = territories[territoryIndex];
-    const territoryMap = selectedMap?.territoryMaps[territoryIndex];
+    const mapTerritory = selectedMap?.territories[territoryIndex];
 
     if (!territory) {
       return;
@@ -608,7 +605,7 @@ export default function SetupWizard() {
     const nextResources = applyDefaultPlacements(
       territoryIndex,
       generateTerritoryResources(territory.type, Math.random),
-      territoryMap
+      mapTerritory
     );
 
     setGeneratedMap((current) => current.map((entry) => entry.territoryIndex === territoryIndex
@@ -657,7 +654,7 @@ export default function SetupWizard() {
   }
 
   function addResourceToTerritory(territoryIndex: number) {
-    const territoryMap = selectedMap?.territoryMaps[territoryIndex];
+    const mapTerritory = selectedMap?.territories[territoryIndex];
     let nextResourceId: string | null = null;
 
     setGeneratedMap((current) => current.map((entry) => {
@@ -666,8 +663,8 @@ export default function SetupWizard() {
       }
 
       const usedHexIds = new Set(entry.resources.map((resource) => resource.hexKey).filter(Boolean));
-      const nextHexKey = territoryMap
-        ? getPreferredTerritoryHexIds(territoryMap).find((hexId) => !usedHexIds.has(hexId)) ?? null
+      const nextHexKey = mapTerritory
+        ? getPreferredTerritoryHexIds(mapTerritory).find((hexId) => !usedHexIds.has(hexId)) ?? null
         : null;
       const nextResource: GeneratedSetupResource = {
         id: createResourceId(territoryIndex, entry.resources.length),
@@ -936,7 +933,7 @@ export default function SetupWizard() {
           </Card>
 
           {territories.map((territory, index) => {
-            const territoryMap = selectedMap?.territoryMaps[index];
+            const territoryMap = territoryMaps?.[index];
             const entry = generatedMap.find((e) => e.territoryIndex === index);
             const territoryPlacements: TerritoryMapPlacement[] = entry
               ? entry.resources.map((resource) => ({
@@ -1023,7 +1020,7 @@ export default function SetupWizard() {
 
           {generatedMap.map((entry) => {
             const territory = territories[entry.territoryIndex];
-            const territoryMap = selectedMap?.territoryMaps[entry.territoryIndex];
+            const territoryMap = territoryMaps?.[entry.territoryIndex];
             const placements: TerritoryMapPlacement[] = entry.resources.map((resource) => ({
               id: resource.id,
               name: resource.settlement.name,
@@ -1323,7 +1320,7 @@ export default function SetupWizard() {
                 {territories.map((territory, index) => {
                   const assignment = assignments[index];
                   const resources = generatedMap.find((entry) => entry.territoryIndex === index)?.resources || [];
-                  const territoryMap = selectedMap?.territoryMaps[index];
+                  const territoryMap = territoryMaps?.[index];
                   const placements: TerritoryMapPlacement[] = resources.map((resource) => ({
                     id: resource.id,
                     name: resource.settlement.name,

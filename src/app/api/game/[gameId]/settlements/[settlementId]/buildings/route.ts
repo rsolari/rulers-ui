@@ -6,7 +6,7 @@ import { and, eq } from 'drizzle-orm';
 import { AuthError, requireOwnedRealmAccess } from '@/lib/auth';
 import { runDirectRealmAction } from '@/lib/direct-realm-action';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
-import { createBuilding, prepareRealmBuildingCreation } from '@/server/services/rules-buildings';
+import { createBuilding, loadSettlementBuildingPreparer } from '@/server/services/rules-buildings';
 import { isRuleValidationError } from '@/server/services/rules-context';
 import { BUILDING_DEFS, BUILDING_SIZE_DATA, formatBuildingPrerequisite } from '@/domain/constants';
 import type { BuildingType } from '@/domain/types';
@@ -53,14 +53,14 @@ function getBuildingConstructionOptions(
   realmId: string,
   settlementId: string,
 ) {
+  const prepare = loadSettlementBuildingPreparer(gameId, realmId, settlementId, db);
   return BUILDING_TYPES.map((type) => {
     const def = BUILDING_DEFS[type];
     const sizeData = BUILDING_SIZE_DATA[def.size];
 
     try {
-      const prepared = prepareRealmBuildingCreation(gameId, realmId, {
+      const prepared = prepare({
         type,
-        settlementId,
         material: FORTIFICATION_TYPES.has(type) ? 'Timber' : undefined,
       });
 

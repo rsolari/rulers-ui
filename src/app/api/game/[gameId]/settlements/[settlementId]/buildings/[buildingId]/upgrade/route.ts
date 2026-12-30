@@ -13,7 +13,7 @@ import {
   getEligibleBuildingUpgradeTargets,
 } from '@/domain/constants';
 import { isRuleValidationError } from '@/server/services/rules-context';
-import { prepareRealmBuildingUpgrade, upgradeBuilding } from '@/server/services/rules-buildings';
+import { loadSettlementBuildingUpgradePreparer, upgradeBuilding } from '@/server/services/rules-buildings';
 import type { BuildingSize, BuildingType } from '@/domain/types';
 
 const upgradeBuildingSchema = z.strictObject({
@@ -39,20 +39,21 @@ async function getGameSettlement(gameId: string, settlementId: string) {
 function getBuildingUpgradeOptions(
   gameId: string,
   realmId: string,
-  buildingId: string,
-  buildingType: BuildingType,
-  currentSize: BuildingSize,
+  settlementId: string,
+  building: Pick<typeof buildings.$inferSelect, 'id' | 'type' | 'size'>,
 ) {
+  const currentSize = building.size as BuildingSize;
+  const targets = getEligibleBuildingUpgradeTargets(building.type as BuildingType, currentSize);
+  if (targets.length === 0) return [];
+
   const currentSizeData = BUILDING_SIZE_DATA[currentSize];
-  return getEligibleBuildingUpgradeTargets(buildingType, currentSize).map((targetType) => {
+  const prepare = loadSettlementBuildingUpgradePreparer(gameId, realmId, settlementId, building.id, db);
+  return targets.map((targetType) => {
     const def = BUILDING_DEFS[targetType];
     const sizeData = BUILDING_SIZE_DATA[def.size];
 
     try {
-      const prepared = prepareRealmBuildingUpgrade(gameId, realmId, {
-        buildingId,
-        targetType,
-      });
+      const prepared = prepare(targetType);
 
       return {
         targetType,
@@ -128,13 +129,7 @@ export async function GET(
       buildingId,
       currentType: building.type,
       currentSize: building.size,
-      options: getBuildingUpgradeOptions(
-        gameId,
-        realmId,
-        buildingId,
-        building.type as BuildingType,
-        building.size as BuildingSize,
-      ),
+      options: getBuildingUpgradeOptions(gameId, realmId, settlementId, building),
     });
   } catch (error) {
     return handleApiError(error);

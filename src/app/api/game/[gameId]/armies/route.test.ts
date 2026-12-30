@@ -52,11 +52,10 @@ const authMocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => authMocks);
 
 const ruleActionMocks = vi.hoisted(() => ({
-  prepareRealmTroopRecruitment: vi.fn(),
+  loadRealmRuleAccess: vi.fn(),
   isRuleValidationError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'code' in error && 'status' in error),
 }));
 
-vi.mock('@/server/services/rules-military', () => ruleActionMocks);
 vi.mock('@/server/services/rules-context', () => ruleActionMocks);
 
 const recomputeGameInitStateMock = vi.hoisted(() => vi.fn());
@@ -87,7 +86,7 @@ describe('/api/game/[gameId]/armies', () => {
     dbMocks.transaction.mockClear();
     uuidMock.mockReset();
     authMocks.requireOwnedRealmAccess.mockReset();
-    ruleActionMocks.prepareRealmTroopRecruitment.mockReset();
+    ruleActionMocks.loadRealmRuleAccess.mockReset();
     recomputeGameInitStateMock.mockReset();
     mapMocks.getDefaultArmyHexId.mockReset();
     dbMocks.where.mockImplementation(() => ({ get: dbMocks.dbGet, all: dbMocks.dbAll }));
@@ -130,17 +129,7 @@ describe('/api/game/[gameId]/armies', () => {
       realmId: 'realm-player',
       session: { gameId: 'game-1', role: 'player', realmId: 'realm-player' },
     });
-    ruleActionMocks.prepareRealmTroopRecruitment.mockImplementation(
-      (_gameId: string, _realmId: string, input: { type: string }) => {
-        if (input.type === 'Shieldbearers') {
-          throw { status: 409, code: 'recruitment_prerequisite_unmet' };
-        }
-
-        return {
-          cost: { usesTradeAccess: input.type === 'Cavalry' },
-        };
-      },
-    );
+    ruleActionMocks.loadRealmRuleAccess.mockReturnValue({ localBuildings: [], tradedBuildings: ['Stables'] });
 
     const response = await GET(
       new Request('http://localhost/api/game/game-1/armies?realmId=realm-player'),
@@ -174,10 +163,10 @@ describe('/api/game/[gameId]/armies', () => {
       requiredBuildings: ['Armoursmith'],
     });
     expect(payload.troopRecruitmentOptions).toContainEqual({
-      type: 'Cavalry',
+      type: 'LightCavalry',
       canRecruit: true,
       usesTradeAccess: true,
-      requiredBuildings: ['Armoursmith', 'Weaponsmith', 'Stables'],
+      requiredBuildings: ['Stables'],
     });
     expect(payload.troopRecruitmentOptionsBySettlement).toMatchObject({
       'settlement-1': expect.arrayContaining([
@@ -189,7 +178,6 @@ describe('/api/game/[gameId]/armies', () => {
         },
       ]),
     });
-    expect(ruleActionMocks.prepareRealmTroopRecruitment).toHaveBeenCalled();
   });
 
   it('allows a player to create an army for their own realm', async () => {

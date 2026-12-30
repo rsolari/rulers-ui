@@ -1,222 +1,123 @@
 import { getHexCoordKey, HEX_DIRECTIONS } from '@/domain/hex-coordinates';
 import type {
-  CuratedMapDefinition,
+  CuratedMapTerritoryDefinition,
   GameMapData,
-  MapFeatureType,
-  MapHexKind,
-  MapTerrainType,
-  WaterHexKind,
+  MapHexData,
 } from '@/lib/maps/types';
 
-export interface TerritoryMapFeature {
-  featureType: MapFeatureType;
-  name: string | null;
-  riverIndex: number | null;
-}
-
-export interface TerritoryMapHexData {
-  id: string;
-  q: number;
-  r: number;
-  hexKind: MapHexKind;
-  waterKind: WaterHexKind | null;
-  terrainType: MapTerrainType | null;
-  territoryId: string | null;
-  isTerritoryHex: boolean;
-  isNeighborTerritoryHex: boolean;
-  isWaterContextHex: boolean;
-  features: TerritoryMapFeature[];
-}
+export type TerritoryMapHexData = Pick<
+  MapHexData,
+  'id' | 'q' | 'r' | 'hexKind' | 'waterKind' | 'terrainType' | 'territoryId' | 'features'
+>;
 
 export interface TerritoryMapData {
   territoryId: string;
   territoryName: string;
-  suggestedStartHexId: string | null;
   selectableHexIds: string[];
   hexes: TerritoryMapHexData[];
 }
 
-function sortHexes<T extends { q: number; r: number }>(left: T, right: T) {
-  if (left.r !== right.r) {
-    return left.r - right.r;
-  }
-
-  return left.q - right.q;
+export interface CuratedSetupTerritory extends CuratedMapTerritoryDefinition {
+  suggestedStartHexId: string | null;
+  selectableHexIds: string[];
 }
 
-function buildWaterContextHexKeySet(
-  hexes: Array<{ q: number; r: number; hexKind: MapHexKind; waterKind: WaterHexKind | null; isTerritoryHex: boolean }>
-) {
-  const territoryHexes = hexes.filter((hex) => hex.isTerritoryHex);
-  const hexesByCoord = new Map(hexes.map((hex) => [getHexCoordKey(hex.q, hex.r), hex]));
-  const includedWaterHexKeys = new Set<string>();
+export interface CuratedSetupMap {
+  key: string;
+  name: string;
+  version: number;
+  territoryCount: number;
+  territories: CuratedSetupTerritory[];
+  hexes: TerritoryMapHexData[];
+}
 
-  // BFS: start from water hexes adjacent to territory, flood-fill connected water
-  // Use depth limit for sea (to avoid pulling in the entire ocean) but unlimited for lakes
-  const SEA_DEPTH_LIMIT = 3;
-  const queue: Array<{ key: string; depth: number; waterKind: WaterHexKind | null }> = [];
+const hexesByCoordCache = new WeakMap<TerritoryMapHexData[], Map<string, TerritoryMapHexData>>();
 
-  for (const hex of territoryHexes) {
+export function getTerritoryMapContext(hexes: TerritoryMapHexData[], territoryId: string) {
+  let hexesByCoord = hexesByCoordCache.get(hexes);
+  if (!hexesByCoord) {
+    hexesByCoord = new Map();
+    for (const hex of hexes) {
+      hexesByCoord.set(getHexCoordKey(hex.q, hex.r), hex);
+    }
+    hexesByCoordCache.set(hexes, hexesByCoord);
+  }
+
+  const visibleTerritoryIds = new Set([territoryId]);
+  const waterIds = new Set<string>();
+  // Flood-fill connected water with a three-hex sea limit and no lake limit.
+  const seaDepthLimit = 3;
+  const queue: Array<{ hex: TerritoryMapHexData; depth: number; waterKind: TerritoryMapHexData['waterKind'] }> = [];
+
+  for (const hex of hexes) {
+    if (hex.territoryId !== territoryId) continue;
+
     for (const direction of HEX_DIRECTIONS) {
-      const neighborKey = getHexCoordKey(hex.q + direction.q, hex.r + direction.r);
-      const neighbor = hexesByCoord.get(neighborKey);
-
-      if (!neighbor || neighbor.hexKind !== 'water') {
-        continue;
+      const neighbor = hexesByCoord.get(getHexCoordKey(hex.q + direction.q, hex.r + direction.r));
+      if (neighbor?.territoryId) {
+        visibleTerritoryIds.add(neighbor.territoryId);
       }
-
-      if (!includedWaterHexKeys.has(neighborKey)) {
-        includedWaterHexKeys.add(neighborKey);
-        queue.push({ key: neighborKey, depth: 1, waterKind: neighbor.waterKind });
+      if (neighbor?.hexKind === 'water' && !waterIds.has(neighbor.id)) {
+        waterIds.add(neighbor.id);
+        queue.push({ hex: neighbor, depth: 1, waterKind: neighbor.waterKind });
       }
     }
   }
 
-  while (queue.length > 0) {
-    const { key, depth, waterKind } = queue.shift()!;
-    const hex = hexesByCoord.get(key);
-    if (!hex) continue;
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const { hex, depth, waterKind } = queue[cursor];
+    if (waterKind === 'sea' && depth >= seaDepthLimit) continue;
 
     for (const direction of HEX_DIRECTIONS) {
-      const neighborKey = getHexCoordKey(hex.q + direction.q, hex.r + direction.r);
-      if (includedWaterHexKeys.has(neighborKey)) continue;
-
-      const neighbor = hexesByCoord.get(neighborKey);
-      if (!neighbor || neighbor.hexKind !== 'water') continue;
-
-      const nextDepth = depth + 1;
-      if (waterKind === 'sea' && nextDepth > SEA_DEPTH_LIMIT) continue;
-
-      includedWaterHexKeys.add(neighborKey);
-      queue.push({ key: neighborKey, depth: nextDepth, waterKind: neighbor.waterKind ?? waterKind });
-    }
-  }
-
-  return includedWaterHexKeys;
-}
-
-function buildNeighborTerritoryIdSet(
-  hexes: Array<{ q: number; r: number; territoryId: string | null; isTerritoryHex: boolean }>
-) {
-  const territoryHexes = hexes.filter((hex) => hex.isTerritoryHex);
-  const hexesByCoord = new Map(hexes.map((hex) => [getHexCoordKey(hex.q, hex.r), hex]));
-  const neighborTerritoryIds = new Set<string>();
-
-  for (const hex of territoryHexes) {
-    for (const direction of HEX_DIRECTIONS) {
-      const neighborKey = getHexCoordKey(hex.q + direction.q, hex.r + direction.r);
-      const neighbor = hexesByCoord.get(neighborKey);
-
-      if (!neighbor?.territoryId || neighbor.isTerritoryHex) {
-        continue;
+      const neighbor = hexesByCoord.get(getHexCoordKey(hex.q + direction.q, hex.r + direction.r));
+      if (neighbor?.hexKind === 'water' && !waterIds.has(neighbor.id)) {
+        waterIds.add(neighbor.id);
+        queue.push({ hex: neighbor, depth: depth + 1, waterKind: neighbor.waterKind ?? waterKind });
       }
-
-      neighborTerritoryIds.add(neighbor.territoryId);
     }
   }
 
-  return neighborTerritoryIds;
+  return { visibleTerritoryIds, waterIds };
 }
 
-export function buildCuratedTerritoryMapData(
-  definition: CuratedMapDefinition,
-  territoryKey: string,
-  territoryName: string
-): TerritoryMapData {
-  const territoryHexes = definition.hexes
-    .toSorted(sortHexes)
-    .map((hex) => ({
-      id: getHexCoordKey(hex.q, hex.r),
-      q: hex.q,
-      r: hex.r,
-      hexKind: hex.kind,
-      waterKind: hex.kind === 'water' ? hex.waterKind : null,
-      terrainType: hex.kind === 'land' ? hex.terrainType : null,
-      territoryId: hex.kind === 'land' ? hex.territoryKey : null,
-      isTerritoryHex: hex.kind === 'land' && hex.territoryKey === territoryKey,
-      isNeighborTerritoryHex: false,
-      isWaterContextHex: false,
-      features: (hex.features ?? []).map((feature) => ({
-        featureType: feature.type,
-        name: feature.name ?? null,
-        riverIndex: (feature.metadata?.riverIndex as number) ?? null,
-      })),
-    }));
-  const neighborTerritoryIds = buildNeighborTerritoryIdSet(territoryHexes);
-  const waterContextHexKeys = buildWaterContextHexKeySet(territoryHexes);
-  const suggestedStart = definition.suggestedStarts?.find((start) => start.territoryKey === territoryKey) ?? null;
-
-  return {
-    territoryId: territoryKey,
-    territoryName,
-    suggestedStartHexId: suggestedStart
-      ? getHexCoordKey(suggestedStart.hex.q, suggestedStart.hex.r)
-      : null,
-    selectableHexIds: territoryHexes
-      .filter((hex) => hex.isTerritoryHex && hex.hexKind === 'land')
-      .map((hex) => hex.id),
-    hexes: territoryHexes.map((hex) => ({
-      ...hex,
-      isNeighborTerritoryHex: Boolean(hex.territoryId && neighborTerritoryIds.has(hex.territoryId)),
-      isWaterContextHex: waterContextHexKeys.has(hex.id),
-    })),
-  };
-}
+const gameMapIndexes = new WeakMap<GameMapData['hexes'], {
+  hexes: TerritoryMapHexData[];
+  hexIdsByTerritory: Map<string, string[]>;
+}>();
 
 export function buildGameTerritoryMapData(
   gameMap: GameMapData,
-  territoryId: string
+  territoryId: string,
 ): TerritoryMapData | null {
   const territory = gameMap.territories.find((entry) => entry.id === territoryId);
+  if (!territory) return null;
 
-  if (!territory) {
-    return null;
+  let index = gameMapIndexes.get(gameMap.hexes);
+  if (!index) {
+    const hexes = gameMap.hexes.toSorted((left, right) => left.r - right.r || left.q - right.q);
+    const hexIdsByTerritory = new Map<string, string[]>();
+    for (const hex of hexes) {
+      if (hex.hexKind !== 'land' || !hex.territoryId) continue;
+      const hexIds = hexIdsByTerritory.get(hex.territoryId);
+      if (hexIds) hexIds.push(hex.id);
+      else hexIdsByTerritory.set(hex.territoryId, [hex.id]);
+    }
+    index = { hexes, hexIdsByTerritory };
+    gameMapIndexes.set(gameMap.hexes, index);
   }
-
-  const territoryHexes = gameMap.hexes
-    .toSorted(sortHexes)
-    .map((hex) => ({
-      id: hex.id,
-      q: hex.q,
-      r: hex.r,
-      hexKind: hex.hexKind,
-      waterKind: hex.waterKind,
-      terrainType: hex.terrainType,
-      territoryId: hex.territoryId,
-      isTerritoryHex: hex.territoryId === territoryId,
-      isNeighborTerritoryHex: false,
-      isWaterContextHex: false,
-      features: hex.features,
-    }));
-  const neighborTerritoryIds = buildNeighborTerritoryIdSet(territoryHexes);
-  const waterContextHexKeys = buildWaterContextHexKeySet(territoryHexes);
 
   return {
     territoryId,
     territoryName: territory.name,
-    suggestedStartHexId: null,
-    selectableHexIds: territoryHexes
-      .filter((hex) => hex.hexKind === 'land' && hex.isTerritoryHex)
-      .map((hex) => hex.id),
-    hexes: territoryHexes.map((hex) => ({
-      ...hex,
-      isNeighborTerritoryHex: Boolean(hex.territoryId && neighborTerritoryIds.has(hex.territoryId)),
-      isWaterContextHex: waterContextHexKeys.has(hex.id),
-    })),
+    selectableHexIds: index.hexIdsByTerritory.get(territoryId) ?? [],
+    hexes: index.hexes,
   };
 }
 
-export function getPreferredTerritoryHexIds(data: TerritoryMapData) {
-  const orderedHexIds = data.hexes
-    .filter((hex) => hex.hexKind === 'land' && hex.territoryId === data.territoryId)
-    .map((hex) => hex.id);
-
-  if (!data.suggestedStartHexId || !orderedHexIds.includes(data.suggestedStartHexId)) {
-    return orderedHexIds;
+export function getPreferredTerritoryHexIds({ selectableHexIds, suggestedStartHexId }: CuratedSetupTerritory) {
+  if (!suggestedStartHexId || !selectableHexIds.includes(suggestedStartHexId)) {
+    return selectableHexIds;
   }
 
-  return [
-    data.suggestedStartHexId,
-    ...orderedHexIds.filter((hexId) => hexId !== data.suggestedStartHexId),
-  ];
+  return [suggestedStartHexId, ...selectableHexIds.filter((hexId) => hexId !== suggestedStartHexId)];
 }

@@ -87,6 +87,16 @@ export function isRuleValidationError(error: unknown): error is RuleValidationEr
   return error instanceof RuleValidationError;
 }
 
+// Placement failures still belong to each option, just like failures from its calculator.
+export function bindRuleOptionContext<Input, Prepared>(load: () => (input: Input) => Prepared) {
+  try {
+    return load();
+  } catch (error) {
+    if (!isRuleValidationError(error)) throw error;
+    return (_input: Input): Prepared => { throw error; };
+  }
+}
+
 function dedupe<T>(values: T[]) {
   return [...new Set(values)];
 }
@@ -192,21 +202,46 @@ export function loadTerritory(database: DatabaseExecutor, gameId: string, territ
   };
 }
 
+const placementSettlementFields = {
+  id: settlements.id,
+  territoryId: settlements.territoryId,
+  hexId: settlements.hexId,
+  realmId: settlements.realmId,
+  name: settlements.name,
+  kind: settlements.kind,
+  size: settlements.size,
+};
+
 export function loadSettlement(database: DatabaseExecutor, gameId: string, settlementId?: string | null): PlacementSettlement | null {
   if (!settlementId) return null;
 
-  return database.select({
-    id: settlements.id,
-    territoryId: settlements.territoryId,
-    hexId: settlements.hexId,
-    realmId: settlements.realmId,
-    name: settlements.name,
-    kind: settlements.kind,
-    size: settlements.size,
-  }).from(settlements)
+  return database.select(placementSettlementFields).from(settlements)
     .innerJoin(territories, eq(settlements.territoryId, territories.id))
     .where(and(eq(settlements.id, settlementId), eq(territories.gameId, gameId)))
     .get() ?? null;
+}
+
+export function loadRealmSettlementPlacements(database: DatabaseExecutor, gameId: string, realmId: string) {
+  return database.select({
+    settlement: placementSettlementFields,
+    territory: {
+      id: territories.id,
+      gameId: territories.gameId,
+      realmId: territories.realmId,
+      name: territories.name,
+      foodCapBase: territories.foodCapBase,
+      foodCapBonus: territories.foodCapBonus,
+      hasRiverAccess: territories.hasRiverAccess,
+      hasSeaAccess: territories.hasSeaAccess,
+    },
+  }).from(settlements)
+    .innerJoin(territories, eq(settlements.territoryId, territories.id))
+    .where(and(
+      eq(settlements.realmId, realmId),
+      eq(settlements.kind, 'settlement'),
+      eq(territories.gameId, gameId),
+    ))
+    .all();
 }
 
 export function loadOperationalSettlementBuildingTypes(database: DatabaseExecutor, settlementId?: string | null) {

@@ -1,22 +1,12 @@
 import type { games, realms } from '@/db/schema';
 import type { GameDto, RealmResponseDto } from '@/types/api';
-import type { TurmoilSource } from '@/domain/types';
 
 type GameRecord = typeof games.$inferSelect;
 type RealmRecord = typeof realms.$inferSelect;
 
-export interface RealmOverviewDto {
-  projectedTurmoil: number | null;
-  buildingTurmoilReduction: number;
-  turmoilBreakdown: TurmoilSource[];
-  openTurmoilEventId: string | null;
-  winterUnrestPending: boolean;
-}
-
 export interface ToRealmDtoOptions {
   canViewPrivate: boolean;
   capitalSettlementId?: string | null;
-  overview?: RealmOverviewDto | null;
 }
 
 export function toGameDto(game: GameRecord, isGm: boolean): GameDto {
@@ -36,16 +26,7 @@ export function toRealmDto(realm: RealmRecord, options: ToRealmDtoOptions): Real
   const capitalSettlementId = options.capitalSettlementId ?? null;
 
   if (options.canViewPrivate) {
-    const overview = options.overview;
-    return {
-      ...realm,
-      capitalSettlementId,
-      projectedTurmoil: overview?.projectedTurmoil ?? null,
-      buildingTurmoilReduction: overview?.buildingTurmoilReduction ?? 0,
-      turmoilBreakdown: overview?.turmoilBreakdown ?? [],
-      openTurmoilEventId: overview?.openTurmoilEventId ?? null,
-      winterUnrestPending: overview?.winterUnrestPending ?? false,
-    };
+    return { ...realm, capitalSettlementId };
   }
 
   return {

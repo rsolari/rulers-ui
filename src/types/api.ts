@@ -12,7 +12,6 @@ import type {
   TaxType,
   TechnicalKnowledgeKey,
   Tradition,
-  TurmoilSource,
 } from '@/domain/types';
 import type { PlayerSetupChecklist } from '@/server/services/game-init-state';
 
@@ -42,11 +41,6 @@ export interface RealmDto extends PublicRealmDto {
   treasury: number;
   taxType: TaxType;
   technicalKnowledge: TechnicalKnowledgeKey[];
-  projectedTurmoil: number | null;
-  buildingTurmoilReduction: number;
-  turmoilBreakdown: TurmoilSource[];
-  openTurmoilEventId: string | null;
-  winterUnrestPending: boolean;
 }
 
 export type RealmResponseDto = PublicRealmDto | RealmDto;

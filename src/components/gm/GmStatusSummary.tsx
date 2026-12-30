@@ -95,11 +95,11 @@ function GmStatusSummary({
   }
 
   const highTurmoilCount = realms.filter((realm) => {
-    const projectedTurmoil = realm.projectedTurmoil ?? economyOverview[realm.id]?.projectedTurmoil ?? 0;
+    const projectedTurmoil = economyOverview[realm.id]?.projectedTurmoil ?? 0;
     return projectedTurmoil > 5;
   }).length;
   const warningCount = Object.values(economyOverview).reduce((sum, realm) => sum + (realm.warningCount ?? 0), 0);
-  const openReviewCount = realms.filter((realm) => realm.openTurmoilEventId).length;
+  const openReviewCount = realms.filter((realm) => economyOverview[realm.id]?.openTurmoilEventId).length;
 
   return (
     <section aria-label="Game status summary" className="mb-6">

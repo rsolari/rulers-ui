@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { WORLD_V1_MAP_DEFINITION } from '@/lib/maps/definitions/world-v1';
+import { getCuratedMapDefinition } from '@/server/services/maps';
 import type { CuratedMapDefinition, GameMapData } from '@/lib/maps/types';
 import { MapsViewer } from './maps-viewer';
 
@@ -35,8 +35,8 @@ function curatedToGameMapData(definition: CuratedMapDefinition): GameMapData {
 
 export const metadata = { title: 'World Maps' };
 
-export default function MapsPage() {
-  const mapData = curatedToGameMapData(WORLD_V1_MAP_DEFINITION);
+export default async function MapsPage() {
+  const mapData = curatedToGameMapData(await getCuratedMapDefinition());
 
   return (
     <main className="min-h-screen bg-parchment-100">

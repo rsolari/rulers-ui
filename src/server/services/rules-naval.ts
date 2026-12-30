@@ -1,10 +1,12 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import { db as defaultDb, type DatabaseExecutor } from '@/db';
-import { fleets, games, realms, ships } from '@/db/schema';
+import { buildings, fleets, games, realms, ships } from '@/db/schema';
 import { SHIP_DEFS } from '@/domain/constants';
 import type { BuildingType, Season, ShipType, WaterZoneType } from '@/domain/types';
-import { type IdGenerator, type AccessSource, type PlacementSettlement, type PlacementTerritory, type CostSummary, RuleValidationError, loadTerritory, loadSettlement, loadOperationalSettlementBuildingTypes, loadRealmRuleAccess } from '@/server/services/rules-context';
+import { type IdGenerator, type AccessSource, type PlacementSettlement, type PlacementTerritory, type CostSummary, RuleValidationError, isRuleValidationError, loadTerritory, loadSettlement, loadOperationalSettlementBuildingTypes, loadRealmRuleAccess, loadRealmSettlementPlacements } from '@/server/services/rules-context';
+
+const SHIP_TYPES = Object.keys(SHIP_DEFS) as ShipType[];
 
 interface ShipPreparationContext {
   gameId: string;
@@ -66,11 +68,7 @@ function resolveShipRequirementSource(
   return 'none';
 }
 
-export function prepareShipConstruction(
-  input: CreateShipInput,
-  context: ShipPreparationContext,
-  idGenerator: IdGenerator = uuid,
-): PreparedShipConstruction {
+function validateShipConstruction(input: CreateShipInput, context: ShipPreparationContext) {
   const shipType = input.type;
   if (!(shipType in SHIP_DEFS)) {
     throw new RuleValidationError('Unknown ship type', 400, 'invalid_ship_type', { shipType });
@@ -152,6 +150,15 @@ export function prepareShipConstruction(
     );
   }
 
+  return { def, settlement, usesTradeAccess };
+}
+
+export function prepareShipConstruction(
+  input: CreateShipInput,
+  context: ShipPreparationContext,
+  idGenerator: IdGenerator = uuid,
+): PreparedShipConstruction {
+  const { def, settlement, usesTradeAccess } = validateShipConstruction(input, context);
   const totalCost = usesTradeAccess ? Math.floor(def.buildCost * 1.25) : def.buildCost;
 
   return {
@@ -331,4 +338,70 @@ export function prepareRealmShipConstruction(
     garrisonSettlementId: fleetId ? null : settlement.id,
     fleetWaterZoneType,
   }, options.idGenerator);
+}
+
+function getShipConstructionOptions(context?: ShipPreparationContext) {
+  return SHIP_TYPES.map((type) => {
+    let canConstruct = false;
+    let usesTradeAccess = false;
+    if (context) {
+      try {
+        ({ usesTradeAccess } = validateShipConstruction({ type }, context));
+        canConstruct = true;
+      } catch (error) {
+        if (!isRuleValidationError(error)) throw error;
+      }
+    }
+
+    return { type, canConstruct, usesTradeAccess, requiredBuildings: SHIP_DEFS[type].requires };
+  });
+}
+
+export function getRealmShipConstructionOptions(gameId: string, realmId: string, database: DatabaseExecutor = defaultDb) {
+  const placements = loadRealmSettlementPlacements(database, gameId, realmId);
+  if (placements.length === 0) {
+    return { shipConstructionOptions: getShipConstructionOptions(), shipConstructionOptionsBySettlement: {} };
+  }
+
+  const buildingRows = database.select({ settlementId: buildings.settlementId, type: buildings.type })
+    .from(buildings)
+    .where(and(
+      inArray(buildings.settlementId, placements.map(({ settlement }) => settlement.id)),
+      eq(buildings.constructionTurnsRemaining, 0),
+      eq(buildings.isOperational, true),
+    ))
+    .all();
+  const buildingsBySettlement = new Map<string, BuildingType[]>();
+  for (const { settlementId, type } of buildingRows) {
+    if (!settlementId) continue;
+    const types = buildingsBySettlement.get(settlementId);
+    if (types) types.push(type as BuildingType);
+    else buildingsBySettlement.set(settlementId, [type as BuildingType]);
+  }
+
+  try {
+    const ruleAccess = loadRealmRuleAccess(database, gameId, realmId);
+    const shipConstructionOptionsBySettlement = Object.fromEntries(placements.map(({ settlement, territory }) => [
+      settlement.id,
+      getShipConstructionOptions({
+        gameId,
+        realmId,
+        settlement,
+        territory,
+        settlementBuildings: buildingsBySettlement.get(settlement.id) ?? [],
+        ...ruleAccess,
+      }),
+    ] as const));
+    return {
+      shipConstructionOptions: shipConstructionOptionsBySettlement[placements[0].settlement.id],
+      shipConstructionOptionsBySettlement,
+    };
+  } catch (error) {
+    if (!isRuleValidationError(error)) throw error;
+    const unavailable = getShipConstructionOptions();
+    return {
+      shipConstructionOptions: unavailable,
+      shipConstructionOptionsBySettlement: Object.fromEntries(placements.map(({ settlement }) => [settlement.id, unavailable] as const)),
+    };
+  }
 }

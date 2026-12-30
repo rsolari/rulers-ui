@@ -332,7 +332,7 @@ export default function GMDashboard() {
       drafts.push({
         key: `capital:${capitalPlacement.realmId}`,
         label: 'Capital placement',
-        slices: ['realms', 'settlements', 'territories', 'map'],
+        slices: ['realms', 'settlements', 'territories', 'map', 'economy'],
         dirty: Boolean(capitalPlacement.name.trim() || capitalPlacement.hexId || capitalPlacement.size !== 'Town'),
         startedAt: now,
         lastTouchedAt: now,
@@ -892,7 +892,7 @@ export default function GMDashboard() {
         return;
       }
       setCapitalPlacement(null);
-      await refreshDashboard({ reason: 'mutation', slices: ['realms', 'settlements', 'territories', 'map'], force: true });
+      await refreshDashboard({ reason: 'mutation', slices: ['realms', 'settlements', 'territories', 'map', 'economy'], force: true });
     } finally {
       setSavingCapital(false);
     }
@@ -1157,7 +1157,7 @@ export default function GMDashboard() {
             <CardContent>
               <div className="space-y-3">
                 {realms.map((realm) => {
-                  const projectedTurmoil = realm.projectedTurmoil ?? economyOverview[realm.id]?.projectedTurmoil ?? 0;
+                  const projectedTurmoil = economyOverview[realm.id]?.projectedTurmoil ?? 0;
                   const slotForRealm = playerSlots.find((slot) => slot.realmId === realm.id);
                   return (
                     <div key={realm.id} className="grid gap-3 rounded border border-card-border bg-parchment-100/40 p-3 md:grid-cols-[1fr_auto] md:items-center">
@@ -1170,9 +1170,9 @@ export default function GMDashboard() {
                           >
                             Turmoil {projectedTurmoil}
                           </Badge>
-                          {realm.openTurmoilEventId ? (
-                            <Badge variant={realm.winterUnrestPending ? 'red' : 'gold'}>
-                              {realm.winterUnrestPending ? 'Winter unrest' : 'Review open'}
+                          {economyOverview[realm.id]?.openTurmoilEventId ? (
+                            <Badge variant={economyOverview[realm.id]?.winterUnrestPending ? 'red' : 'gold'}>
+                              {economyOverview[realm.id]?.winterUnrestPending ? 'Winter unrest' : 'Review open'}
                             </Badge>
                           ) : null}
                           {economyOverview[realm.id]?.warningCount ? (
@@ -1530,18 +1530,18 @@ export default function GMDashboard() {
                     )}
                       <StatusPill
                       tone={
-                        (realm.projectedTurmoil ?? economyOverview[realm.id]?.projectedTurmoil ?? 0) > 5
+                        (economyOverview[realm.id]?.projectedTurmoil ?? 0) > 5
                           ? 'danger'
-                          : (realm.projectedTurmoil ?? economyOverview[realm.id]?.projectedTurmoil ?? 0) > 2
+                          : (economyOverview[realm.id]?.projectedTurmoil ?? 0) > 2
                             ? 'warning'
                             : 'success'
                       }
                     >
-                      Turmoil {realm.projectedTurmoil ?? economyOverview[realm.id]?.projectedTurmoil ?? 0}
+                      Turmoil {economyOverview[realm.id]?.projectedTurmoil ?? 0}
                     </StatusPill>
-                    {realm.openTurmoilEventId ? (
-                      <StatusPill tone={realm.winterUnrestPending ? 'danger' : 'warning'}>
-                        {realm.winterUnrestPending ? 'Winter unrest' : 'Review open'}
+                    {economyOverview[realm.id]?.openTurmoilEventId ? (
+                      <StatusPill tone={economyOverview[realm.id]?.winterUnrestPending ? 'danger' : 'warning'}>
+                        {economyOverview[realm.id]?.winterUnrestPending ? 'Winter unrest' : 'Review open'}
                       </StatusPill>
                     ) : null}
                     {economyOverview[realm.id]?.warningCount ? (
@@ -1671,19 +1671,19 @@ export default function GMDashboard() {
                           Turmoil Sources
                         </summary>
                         <div className="mt-3 space-y-2">
-                          {(realm.turmoilBreakdown ?? []).length === 0 && !realm.buildingTurmoilReduction && (
+                          {(economyOverview[realm.id]?.turmoilBreakdown ?? []).length === 0 && !economyOverview[realm.id]?.buildingTurmoilReduction && (
                             <p className="text-ink-300 text-sm">No turmoil sources.</p>
                           )}
-                          {realm.buildingTurmoilReduction ? (
+                          {economyOverview[realm.id]?.buildingTurmoilReduction ? (
                             <div className="grid gap-2 p-2 bg-parchment-100 rounded text-sm">
                               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                <Badge variant="green">-{realm.buildingTurmoilReduction}</Badge>
+                                <Badge variant="green">-{economyOverview[realm.id]?.buildingTurmoilReduction}</Badge>
                                 <span className="min-w-0 break-words">Building reductions</span>
                                 <Badge variant="default">buildings</Badge>
                               </div>
                             </div>
                           ) : null}
-                          {(realm.turmoilBreakdown ?? []).map((source) => (
+                          {(economyOverview[realm.id]?.turmoilBreakdown ?? []).map((source) => (
                             <div key={source.id} className="grid gap-2 p-2 bg-parchment-100 rounded text-sm sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                               <div className="flex min-w-0 flex-wrap items-center gap-2">
                                 <Badge variant={source.amount > 0 ? 'red' : 'green'}>

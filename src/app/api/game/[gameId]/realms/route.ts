@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/db';
 import { realms, settlements } from '@/db/schema';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import {
   isGameGM,
@@ -12,7 +12,6 @@ import {
   requireRealmOwner,
 } from '@/lib/auth';
 import { toRealmDto } from '@/lib/dto';
-import { getEconomyOverview } from '@/server/services/economy-service';
 import { handleApiError, parseJsonBody } from '@/lib/route-handler';
 import { sanitizeTechnicalKnowledge } from '@/lib/technical-knowledge';
 
@@ -93,29 +92,15 @@ export async function GET(
     const { gameId } = await params;
     const { isGm, realmId: sessionRealmId } = await requireGameParticipant(gameId);
 
-    const realmList = await db.select().from(realms).where(eq(realms.gameId, gameId));
-    const realmIds = realmList.map((realm) => realm.id);
-    const capitalRows = realmIds.length > 0
-      ? await db.select({ id: settlements.id, realmId: settlements.realmId })
-        .from(settlements)
-        .where(and(inArray(settlements.realmId, realmIds), eq(settlements.isCapital, true)))
-      : [];
-    const capitalByRealmId = new Map(
-      capitalRows
-        .filter((row): row is { id: string; realmId: string } => row.realmId !== null)
-        .map((row) => [row.realmId, row.id]),
-    );
-    const overview = getEconomyOverview(gameId);
-    const overviewByRealmId = new Map((overview?.realms ?? []).map((entry) => [entry.realmId, entry]));
+    const records = db.select({ realm: realms, capitalSettlementId: settlements.id })
+      .from(realms)
+      .leftJoin(settlements, and(eq(settlements.realmId, realms.id), eq(settlements.isCapital, true)))
+      .where(eq(realms.gameId, gameId)).all();
 
-    return NextResponse.json(realmList.map((realm) => {
-      const canViewPrivate = isGm || realm.id === sessionRealmId;
-      return toRealmDto(realm, {
-        canViewPrivate,
-        capitalSettlementId: capitalByRealmId.get(realm.id) ?? null,
-        overview: canViewPrivate ? overviewByRealmId.get(realm.id) ?? null : null,
-      });
-    }));
+    return NextResponse.json(records.map(({ realm, capitalSettlementId }) => toRealmDto(realm, {
+      canViewPrivate: isGm || realm.id === sessionRealmId,
+      capitalSettlementId,
+    })));
   } catch (error) {
     return handleApiError(error);
   }

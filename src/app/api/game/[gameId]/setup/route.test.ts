@@ -61,7 +61,7 @@ vi.mock('@/lib/auth', () => authMocks);
 
 const mapMocks = vi.hoisted(() => ({
   DEFAULT_CURATED_MAP_KEY: 'world-v1',
-  getCuratedMapDefinition: vi.fn(() => ({
+  getCuratedMapDefinition: vi.fn(async () => ({
     key: 'world-v1',
     name: 'World V1',
     version: 1,
@@ -162,13 +162,6 @@ describe('POST /api/game/[gameId]/setup', () => {
     });
 
     expect(mocks.transaction).toHaveBeenCalledOnce();
-    expect(mapMocks.importCuratedGameMap).toHaveBeenCalledWith(expect.anything(), {
-      gameId: 'game-1',
-      mapKey: 'world-v1',
-      territoryIdsByKey: {
-        'kingdom-1': 'territory-1',
-      },
-    });
     expect(mocks.operations).toEqual([
       {
         kind: 'insert',

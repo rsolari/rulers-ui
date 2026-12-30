@@ -44,11 +44,6 @@ const baseRealm = {
   isNPC: false,
   treasury: 100,
   taxType: 'Tribute',
-  projectedTurmoil: 0,
-  buildingTurmoilReduction: 0,
-  turmoilBreakdown: [],
-  openTurmoilEventId: null,
-  winterUnrestPending: false,
   technicalKnowledge: ['Dockyards'],
 };
 

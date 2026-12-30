@@ -10,14 +10,10 @@ import { getDefaultArmyHexId } from '@/server/services/maps';
 import { sanitizeNobleForRole } from '@/lib/dto';
 import { findGameHex } from '../governance/game-hex';
 import { idSchema, optionalIdSchema } from '../governance/schemas';
-import { TROOP_DEFS } from '@/domain/constants';
 import { recomputeGameInitState } from '@/server/services/game-init-state';
 import { assertNobleCanHoldExclusiveOffice } from '@/server/services/nobles';
-import { isRuleValidationError } from '@/server/services/rules-context';
-import { prepareRealmTroopRecruitment } from '@/server/services/rules-military';
-import type { TroopType } from '@/domain/types';
-
-const TROOP_TYPES = Object.keys(TROOP_DEFS) as TroopType[];
+import { loadRealmRuleAccess } from '@/server/services/rules-context';
+import { getTroopRecruitmentOptions } from '@/server/services/rules-military';
 
 const armySchema = z.object({
   name: z.string({ error: 'Army name is required' }).trim().min(1, 'Army name is required'),
@@ -30,58 +26,6 @@ const armySchema = z.object({
   troopIds: z.array(idSchema, { error: 'Select at least one existing troop to form an army' })
     .min(1, 'Select at least one existing troop to form an army'),
 });
-
-function getTroopRecruitmentOptions(gameId: string, realmId: string, recruitmentSettlementId: string | null) {
-  return TROOP_TYPES.map((type) => {
-    if (!recruitmentSettlementId) {
-      return {
-        type,
-        canRecruit: false,
-        usesTradeAccess: false,
-        requiredBuildings: TROOP_DEFS[type].requires,
-      };
-    }
-
-    try {
-      const prepared = prepareRealmTroopRecruitment(gameId, realmId, {
-        realmId,
-        type,
-        recruitmentSettlementId,
-      });
-
-      return {
-        type,
-        canRecruit: true,
-        usesTradeAccess: prepared.cost.usesTradeAccess,
-        requiredBuildings: TROOP_DEFS[type].requires,
-      };
-    } catch (error) {
-      if (isRuleValidationError(error) && error.code === 'recruitment_prerequisite_unmet') {
-        return {
-          type,
-          canRecruit: false,
-          usesTradeAccess: false,
-          requiredBuildings: TROOP_DEFS[type].requires,
-        };
-      }
-
-      throw error;
-    }
-  });
-}
-
-function getTroopRecruitmentOptionsBySettlement(
-  gameId: string,
-  realmId: string,
-  settlementIds: string[],
-) {
-  return Object.fromEntries(
-    settlementIds.map((settlementId) => [
-      settlementId,
-      getTroopRecruitmentOptions(gameId, realmId, settlementId),
-    ]),
-  );
-}
 
 export async function GET(
   request: Request,
@@ -122,7 +66,9 @@ export async function GET(
           .where(and(eq(territories.id, settlements.territoryId), eq(territories.gameId, gameId)))),
       ))
       .all();
-    const recruitmentSettlementIds = recruitmentSettlements.map((settlement) => settlement.id);
+    const ruleAccess = recruitmentSettlements.length > 0 ? loadRealmRuleAccess(db, gameId, realmId) : null;
+    // Recruitment prerequisites are realm-wide; the eligible settlements all share these options.
+    const troopRecruitmentOptions = getTroopRecruitmentOptions(ruleAccess);
 
     return NextResponse.json({
       armies: armyList.map((army) => ({
@@ -131,15 +77,9 @@ export async function GET(
       })),
       troops: troopList,
       siegeUnits: siegeList,
-      troopRecruitmentOptions: getTroopRecruitmentOptions(
-        gameId,
-        realmId,
-        recruitmentSettlementIds[0] ?? null,
-      ),
-      troopRecruitmentOptionsBySettlement: getTroopRecruitmentOptionsBySettlement(
-        gameId,
-        realmId,
-        recruitmentSettlementIds,
+      troopRecruitmentOptions,
+      troopRecruitmentOptionsBySettlement: Object.fromEntries(
+        recruitmentSettlements.map(({ id }) => [id, troopRecruitmentOptions]),
       ),
     });
   } catch (error) {

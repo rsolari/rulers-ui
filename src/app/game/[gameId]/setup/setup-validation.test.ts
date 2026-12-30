@@ -7,32 +7,14 @@ import {
   validateTerritories,
   type AssignmentDraftForValidation,
   type GeneratedTerritoryEntryForValidation,
-  type SetupMapDefinitionForValidation,
   type TerritoryDraftForValidation,
 } from './setup-validation';
 
-const mapDefinition: SetupMapDefinitionForValidation = {
+const mapDefinition = {
   key: 'test-map',
-  name: 'Test Map',
   territories: [
-    { key: 'north', name: 'North' },
-    { key: 'south', name: 'South' },
-  ],
-  territoryMaps: [
-    {
-      territoryId: 'north',
-      territoryName: 'North',
-      suggestedStartHexId: '0,0',
-      selectableHexIds: ['0,0', '1,0'],
-      hexes: [],
-    },
-    {
-      territoryId: 'south',
-      territoryName: 'South',
-      suggestedStartHexId: '0,0',
-      selectableHexIds: ['0,0'],
-      hexes: [],
-    },
+    { key: 'north', name: 'North', suggestedStartHexId: '0,0', selectableHexIds: ['0,0', '1,0'] },
+    { key: 'south', name: 'South', suggestedStartHexId: '0,0', selectableHexIds: ['0,0'] },
   ],
 };
 

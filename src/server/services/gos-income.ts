@@ -171,19 +171,32 @@ interface LoadedGameGuildData {
   foodByRealm: Map<string, number>;
 }
 
-function loadGameGuildData(database: DatabaseExecutor, gameId: string): LoadedGameGuildData {
-  const gosRows = database.select({ gos: guildsOrdersSocieties })
+interface GuildIncomeRows {
+  territoryRows: Array<typeof territories.$inferSelect>;
+  settlementRows: Array<typeof settlements.$inferSelect>;
+  buildingRows: ExtendedBuildingRow[];
+  resourceSiteRows: Array<typeof resourceSites.$inferSelect>;
+  industryRows: Array<typeof industries.$inferSelect>;
+}
+
+function loadGameGuildData(
+  database: DatabaseExecutor,
+  gameId: string,
+  rows?: GuildIncomeRows,
+  ownedGos?: GosRow[],
+): LoadedGameGuildData {
+  const gosRows = ownedGos ?? database.select({ gos: guildsOrdersSocieties })
     .from(guildsOrdersSocieties)
     .innerJoin(realms, eq(realms.id, guildsOrdersSocieties.ownerRealmId))
     .where(eq(realms.gameId, gameId))
     .all()
     .map((row) => row.gos);
 
-  const territoryRows = database.select()
+  const territoryRows = rows?.territoryRows ?? database.select()
     .from(territories)
     .where(eq(territories.gameId, gameId))
     .all();
-  const territoryIds = territoryRows.map((territory) => territory.id);
+  const territoryIds = rows ? [] : territoryRows.map((territory) => territory.id);
   const territoryToRealm = new Map<string, string>();
   const territoryCapById = new Map<string, number>();
   for (const territory of territoryRows) {
@@ -192,23 +205,21 @@ function loadGameGuildData(database: DatabaseExecutor, gameId: string): LoadedGa
     territoryCapById.set(territory.id, cap);
   }
 
-  const settlementRows = territoryIds.length > 0
+  const settlementRows = rows?.settlementRows ?? (territoryIds.length > 0
     ? database.select()
       .from(settlements)
       .where(inArray(settlements.territoryId, territoryIds))
       .all()
-    : [];
-  const settlementIds = settlementRows.map((settlement) => settlement.id);
+    : []);
+  const settlementIds = rows ? [] : settlementRows.map((settlement) => settlement.id);
   const settlementToRealm = new Map<string, string>();
-  const settlementToTerritory = new Map<string, string>();
   const settlementOwnerGosBySettlementId = new Map<string, string>();
   for (const settlement of settlementRows) {
     if (settlement.realmId) settlementToRealm.set(settlement.id, settlement.realmId);
-    if (settlement.territoryId) settlementToTerritory.set(settlement.id, settlement.territoryId);
     if (settlement.ownerGosId) settlementOwnerGosBySettlementId.set(settlement.id, settlement.ownerGosId);
   }
 
-  const buildingRows: ExtendedBuildingRow[] = settlementIds.length > 0 || territoryIds.length > 0
+  const buildingRows: ExtendedBuildingRow[] = rows?.buildingRows ?? (settlementIds.length > 0 || territoryIds.length > 0
     ? database.select({
       id: buildings.id,
       ownerGosId: buildings.ownerGosId,
@@ -232,14 +243,14 @@ function loadGameGuildData(database: DatabaseExecutor, gameId: string): LoadedGa
             : inArray(buildings.territoryId, territoryIds),
       )
       .all()
-    : [];
+    : []);
 
-  const siteRows = territoryIds.length > 0
+  const siteRows = rows?.resourceSiteRows ?? (territoryIds.length > 0
     ? database.select()
       .from(resourceSites)
       .where(inArray(resourceSites.territoryId, territoryIds))
       .all()
-    : [];
+    : []);
   const siteById = new Map(siteRows.map((site) => [site.id, site]));
   const siteInputs: GuildIncomeSiteInput[] = siteRows.map((site) => ({
     id: site.id,
@@ -250,13 +261,13 @@ function loadGameGuildData(database: DatabaseExecutor, gameId: string): LoadedGa
       ?? (site.settlementId ? settlementOwnerGosBySettlementId.get(site.settlementId) ?? null : null),
   }));
 
-  const siteIds = siteRows.map((site) => site.id);
-  const industryRows = siteIds.length > 0
+  const siteIds = rows ? [] : siteRows.map((site) => site.id);
+  const industryRows = rows?.industryRows ?? (siteIds.length > 0
     ? database.select()
       .from(industries)
       .where(inArray(industries.resourceSiteId, siteIds))
       .all()
-    : [];
+    : []);
   const industryInputs: GuildIncomeIndustryInput[] = industryRows.map((industry) => {
     const site = siteById.get(industry.resourceSiteId);
     const cascadedOwner = site?.settlementId
@@ -287,12 +298,9 @@ function loadGameGuildData(database: DatabaseExecutor, gameId: string): LoadedGa
     }
   }
 
-  const foodByRealm = computeFoodProducedByRealm({
-    settlementRows,
-    buildingRows,
-    settlementToTerritory,
-    territoryCapById,
-  });
+  const foodByRealm = gosRows.some((gos) => gos.type === 'Guild' && gos.monopolyProduct === 'Food')
+    ? computeFoodProducedByRealm({ settlementRows, buildingRows, territoryCapById })
+    : new Map<string, number>();
 
   return {
     gosRows,
@@ -319,7 +327,6 @@ function resolveSiteRealm(
 function computeFoodProducedByRealm(args: {
   settlementRows: Array<typeof settlements.$inferSelect>;
   buildingRows: ExtendedBuildingRow[];
-  settlementToTerritory: Map<string, string>;
   territoryCapById: Map<string, number>;
 }): Map<string, number> {
   const slotsBySettlement = new Map<string, number>();
@@ -364,8 +371,14 @@ function computeFoodProducedByRealm(args: {
   return foodByRealm;
 }
 
-export function computeGuildIncomeMap(database: DatabaseExecutor, gameId: string): Map<string, number> {
-  const data = loadGameGuildData(database, gameId);
+export function computeGuildIncomeMap(
+  database: DatabaseExecutor,
+  gameId: string,
+  rows?: GuildIncomeRows,
+  ownedGos?: GosRow[],
+): Map<string, number> {
+  if (ownedGos?.length === 0) return new Map();
+  const data = loadGameGuildData(database, gameId, rows, ownedGos);
   const result = new Map<string, number>();
   for (const gos of data.gosRows) {
     result.set(gos.id, calculateGosTurnIncome({

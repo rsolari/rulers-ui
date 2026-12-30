@@ -14,7 +14,7 @@ const authMocks = vi.hoisted(() => ({
 }));
 
 const actionMocks = vi.hoisted(() => ({
-  prepareRealmBuildingUpgrade: vi.fn(),
+  loadSettlementBuildingUpgradePreparer: vi.fn(),
   upgradeBuilding: vi.fn(),
   isRuleValidationError: vi.fn((error: unknown) => typeof error === 'object' && error !== null && 'code' in error && 'status' in error),
 }));
@@ -80,14 +80,14 @@ describe('settlement building upgrade route', () => {
         size: 'Medium',
       });
 
-    actionMocks.prepareRealmBuildingUpgrade.mockReturnValue({
+    actionMocks.loadSettlementBuildingUpgradePreparer.mockReturnValue(() => ({
       effectiveSize: 'Large',
       cost: {
         total: 1500,
         usesTradeAccess: false,
       },
       constructionTurns: 1,
-    });
+    }));
 
     const response = await GET(new Request('http://localhost/api/game/game-1/settlements/settlement-1/buildings/building-1/upgrade'), {
       params: Promise.resolve({ gameId: 'game-1', settlementId: 'settlement-1', buildingId: 'building-1' }),
@@ -105,10 +105,6 @@ describe('settlement building upgrade route', () => {
         cost: 1500,
         constructionTurns: 1,
       }],
-    });
-    expect(actionMocks.prepareRealmBuildingUpgrade).toHaveBeenCalledWith('game-1', 'realm-1', {
-      buildingId: 'building-1',
-      targetType: 'Cathedral',
     });
   });
 

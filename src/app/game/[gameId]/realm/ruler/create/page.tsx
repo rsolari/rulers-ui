@@ -4,10 +4,12 @@ import { startTransition, useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { AppPage, AppPageHeader } from '@/components/layout/app-page';
 import { useRole } from '@/hooks/use-role';
 import {
   BELIEF_TABLE,
@@ -241,25 +243,39 @@ export default function CreateRulerPage() {
     label: `House ${family.name}`,
   }));
 
-  if (loading || !realmId) {
+  if (loading) {
     return (
-      <main className="min-h-screen flex items-center justify-center p-6">
-        <p className="font-heading text-lg text-ink-300">Loading ruler creation...</p>
-      </main>
+      <AppPage>
+        <LoadingState label="Loading ruler creation..." />
+      </AppPage>
+    );
+  }
+
+  if (!realmId) {
+    return (
+      <AppPage>
+        <EmptyState
+          title="No realm selected"
+          description="Create or select a realm before creating its ruler."
+        />
+      </AppPage>
     );
   }
 
   return (
-    <main className="min-h-screen p-6">
+    <AppPage>
+      <AppPageHeader
+        title="Create Your Ruler"
+        subtitle="Define the figure at the center of your realm: their identity, house, outlook, and history."
+        actions={(
+          <Link href={`/game/${gameId}/realm${isGmManaging ? `?realmId=${realmId}` : ''}`} className="w-full sm:w-auto">
+            <Button type="button" variant="ghost" className="w-full sm:w-auto">
+              Cancel
+            </Button>
+          </Link>
+        )}
+      />
       <form className="mx-auto flex max-w-4xl flex-col gap-6" onSubmit={handleSubmit}>
-        <div className="space-y-2">
-          <p className="text-sm font-heading uppercase tracking-[0.25em] text-ink-300">Realm Setup</p>
-          <h1 className="text-4xl font-bold">Create Your Ruler</h1>
-          <p className="max-w-2xl text-ink-300">
-            Define the figure who stands at the center of your realm: their identity, house, outlook,
-            and the history that shaped them.
-          </p>
-        </div>
 
         {error ? (
           <Card className="border-red-500">
@@ -451,18 +467,13 @@ export default function CreateRulerPage() {
               placeholder="Summarize the events, loyalties, wounds, and ambitions that brought this ruler to power."
             />
           </CardContent>
-          <CardFooter className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <Link href={`/game/${gameId}/realm${isGmManaging ? `?realmId=${realmId}` : ''}`} className="w-full md:w-auto">
-              <Button type="button" variant="ghost" className="w-full md:w-auto">
-                Cancel
-              </Button>
-            </Link>
-            <Button type="submit" variant="accent" disabled={saving}>
-              {saving ? 'Creating...' : 'Create Ruler'}
-            </Button>
-          </CardFooter>
         </Card>
+        <div className="flex justify-end">
+          <Button type="submit" variant="accent" disabled={saving}>
+            {saving ? 'Creating...' : 'Create Ruler'}
+          </Button>
+        </div>
       </form>
-    </main>
+    </AppPage>
   );
 }

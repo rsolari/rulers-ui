@@ -3,8 +3,12 @@
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
+import { Alert } from '@/components/ui/alert';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
+import { AppPage, AppPageHeader } from '@/components/layout/app-page';
 import { useRole } from '@/hooks/use-role';
+import { getApiErrorMessage, requestJson } from '@/lib/api-client';
 import type { EconomyProjectionDto } from '@/types/economy';
 
 export default function TreasuryPage() {
@@ -16,20 +20,54 @@ export default function TreasuryPage() {
   const isGmManaging = role === 'gm' && Boolean(gmRealmIdParam);
   const realmId = isGmManaging ? gmRealmIdParam : sessionRealmId;
   const [projection, setProjection] = useState<EconomyProjectionDto | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!realmId) return;
 
-    fetch(`/api/game/${gameId}/economy/projection?realmId=${realmId}`, { cache: 'no-store' })
-      .then((response) => response.json())
-      .then(setProjection);
+    let cancelled = false;
+    setError(null);
+    requestJson<EconomyProjectionDto>(
+      `/api/game/${gameId}/economy/projection?realmId=${realmId}`,
+      { cache: 'no-store' },
+      'Failed to load treasury projection',
+    )
+      .then((data) => {
+        if (!cancelled) setProjection(data);
+      })
+      .catch((caughtError) => {
+        if (!cancelled) setError(getApiErrorMessage(caughtError, 'Failed to load treasury projection'));
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [gameId, realmId]);
+
+  if (!realmId) {
+    return (
+      <AppPage>
+        <EmptyState
+          title="No realm selected"
+          description="Choose a realm to view its treasury."
+        />
+      </AppPage>
+    );
+  }
+
+  if (error) {
+    return (
+      <AppPage>
+        <Alert tone="danger">{error}</Alert>
+      </AppPage>
+    );
+  }
 
   if (!projection) {
     return (
-      <main className="min-h-screen flex items-center justify-center">
-        <p className="font-heading text-ink-300">Loading...</p>
-      </main>
+      <AppPage>
+        <LoadingState label="Loading treasury..." />
+      </AppPage>
     );
   }
 
@@ -37,18 +75,18 @@ export default function TreasuryPage() {
   const costEntries = projection.projectedLedgerEntries.filter((entry) => entry.kind === 'cost');
 
   return (
-    <main className="min-h-screen p-6 max-w-6xl mx-auto">
-      <div className="flex items-start justify-between gap-4 mb-6">
-        <div>
-          <h1 className="text-3xl font-bold">Treasury</h1>
-          <p className="text-ink-300">
+    <AppPage>
+      <AppPageHeader
+        title="Treasury"
+        subtitle={(
+          <>
             {projection.realm.taxTypeApplied} applied this turn
             {projection.realm.nextTaxType !== projection.realm.taxTypeApplied
               ? `, ${projection.realm.nextTaxType} next turn`
               : ''}
-          </p>
-        </div>
-      </div>
+          </>
+        )}
+      />
 
       <div className="grid gap-4 mb-6 md:grid-cols-2">
         <Card variant="gold">
@@ -59,7 +97,7 @@ export default function TreasuryPage() {
         </Card>
         <Card>
           <CardContent>
-            <p className="text-sm text-ink-300 pt-4">Net Change / Season</p>
+            <p className="text-sm text-ink-300 pt-4">Net Change / Turn</p>
             <p className={`text-3xl font-bold font-heading ${projection.netChange >= 0 ? 'text-green-700' : 'text-red-700'}`}>
               {projection.netChange >= 0 ? '+' : ''}{projection.netChange.toLocaleString()}gc
             </p>
@@ -167,6 +205,6 @@ export default function TreasuryPage() {
           </Table>
         </CardContent>
       </Card>
-    </main>
+    </AppPage>
   );
 }

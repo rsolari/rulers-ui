@@ -1,7 +1,5 @@
 'use client';
 
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-
 interface RealmLegendEntry {
   name: string;
   color: string;
@@ -34,27 +32,42 @@ const LEGEND_ORDER = [
   'lake',
 ];
 
-function labelFor(key: string) {
-  return key
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
+const TERRAIN_LABELS: Record<string, string> = {
+  flat_grassland: 'Grassland',
+  flat_farmland: 'Farmland',
+  flat_forest_deciduous: 'Deciduous Forest',
+  flat_forest_deciduous_heavy: 'Deep Deciduous Forest',
+  flat_forest_jungle: 'Jungle',
+  flat_swamp: 'Swamp',
+  flat_desert_sandy: 'Sandy Desert',
+  flat_desert_rocky: 'Rocky Desert',
+  hills: 'Hills',
+  hills_grassy: 'Grassy Hills',
+  hills_forest_deciduous: 'Forested Hills',
+  hills_forest_jungle: 'Jungle Hills',
+  mountains: 'Mountains',
+  mountains_forest_deciduous: 'Forested Mountains',
+  mountains_forest_jungle: 'Jungle Mountains',
+  badlands: 'Badlands',
+  sea: 'Sea',
+  lake: 'Lake',
+};
 
 export function MapLegend({ terrainColors, realms = [] }: MapLegendProps) {
   return (
-    <Card className="absolute left-4 top-4 z-10 w-80 bg-parchment-50/90 backdrop-blur-sm">
-      <CardHeader>
-        <CardTitle>Map Legend</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4 text-sm">
+    <details className="absolute left-4 top-4 z-20 w-72 max-w-[calc(100%-2rem)] rounded-md border border-ink-200 bg-parchment-50/95 shadow-lg backdrop-blur-sm">
+      <summary className="cursor-pointer px-4 py-2.5 font-heading text-sm font-semibold text-ink-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400">
+        Map Legend
+      </summary>
+      <div className="max-h-[60vh] space-y-4 overflow-y-auto px-4 pb-4 text-sm">
         <div className="grid grid-cols-2 gap-2">
           {LEGEND_ORDER.map((terrain) => (
             <div key={terrain} className="flex items-center gap-2">
               <span
-                className="h-3.5 w-3.5 rounded-sm border border-ink-200"
+                className="h-3.5 w-3.5 shrink-0 rounded-sm border border-ink-200"
                 style={{ backgroundColor: terrainColors[terrain] }}
               />
-              <span>{labelFor(terrain)}</span>
+              <span>{TERRAIN_LABELS[terrain] ?? terrain}</span>
             </div>
           ))}
         </div>
@@ -65,7 +78,7 @@ export function MapLegend({ terrainColors, realms = [] }: MapLegendProps) {
               {realms.map((realm) => (
                 <div key={realm.name} className="flex items-center gap-2">
                   <span
-                    className="h-3.5 w-3.5 rounded-sm"
+                    className="h-3.5 w-3.5 shrink-0 rounded-sm"
                     style={{
                       backgroundColor: realm.color,
                       border: realm.isPlayer ? '2px solid #c49000' : `2px solid ${realm.color}`,
@@ -81,7 +94,7 @@ export function MapLegend({ terrainColors, realms = [] }: MapLegendProps) {
             </div>
           </div>
         ) : null}
-      </CardContent>
-    </Card>
+      </div>
+    </details>
   );
 }

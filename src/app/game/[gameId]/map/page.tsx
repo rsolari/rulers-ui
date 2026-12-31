@@ -1,7 +1,7 @@
 'use client';
 
 import { startTransition, useCallback, useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { HexMap } from '@/components/map/HexMap';
 import type { GameMapData, MapHexData } from '@/components/map/types';
 import { Button } from '@/components/ui/button';
@@ -26,6 +26,9 @@ export default function GameMapPage() {
   const router = useRouter();
   const gameId = params.gameId as string;
   const { role, realmId, loading } = useRole();
+  const searchParams = useSearchParams();
+  const managedRealmId = searchParams.get('realmId');
+  const highlightedRealmId = role === 'gm' ? managedRealmId : realmId;
   const [mapData, setMapData] = useState<GameMapData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadingMap, setLoadingMap] = useState(true);
@@ -265,6 +268,10 @@ export default function GameMapPage() {
 
       {role === 'gm' ? (
         <section className="mb-4 rounded-lg border border-ink-200 bg-parchment-50/80 p-4">
+          <h2 className="font-heading text-lg font-semibold text-ink-700">Place Stronghold</h2>
+          <p className="mb-3 text-sm text-ink-300">
+            Select a land hex on the map, then choose its type, name, and realm.
+          </p>
           <div className={placementGridClass}>
             <Select
               label="Type"
@@ -307,10 +314,9 @@ export default function GameMapPage() {
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-ink-300">
             <span>
-              Hex: {selectedHex ? `${selectedHex.q}, ${selectedHex.r}` : 'None'}
-            </span>
-            <span>
-              Territory: {selectedTerritory?.name ?? 'None'}
+              {selectedHex
+                ? `Selected: ${selectedTerritory?.name ?? (selectedHex.hexKind === 'water' ? 'Water hex' : 'Unclaimed hex')}`
+                : 'No hex selected yet.'}
             </span>
             {selectedHex?.settlement ? (
               <span className="text-red-700">Occupied by {selectedHex.settlement.name}</span>
@@ -322,7 +328,7 @@ export default function GameMapPage() {
 
       <HexMap
         data={mapData}
-        playerRealmId={realmId}
+        playerRealmId={highlightedRealmId}
         selectedHexId={selectedHex?.id ?? null}
         onHexSelect={handleHexSelect}
       />

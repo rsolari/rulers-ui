@@ -5,12 +5,15 @@ import { useParams, useRouter } from 'next/navigation';
 import type { GameMapData } from '@/components/map/types';
 import { TerritoryHexMap, type TerritoryMapPlacement } from '@/components/map/TerritoryHexMap';
 import Link from 'next/link';
+import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { LoadingState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { CheckboxChip, CheckboxChipGroup } from '@/components/ui/toggle-pill';
+import { AppPage, AppPageHeader } from '@/components/layout/app-page';
 import { useRole } from '@/hooks/use-role';
 import { TRADITION_DEFS } from '@/domain/constants';
 import { buildGameTerritoryMapData } from '@/lib/maps/territory-map';
@@ -49,6 +52,7 @@ export default function CreateRealmPage() {
   const [capitalHexId, setCapitalHexId] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const territoryMap = useMemo(
     () => territoryId && mapData ? buildGameTerritoryMapData(mapData, territoryId) : null,
@@ -115,21 +119,30 @@ export default function CreateRealmPage() {
     }
 
     async function loadTerritoryDetails() {
-      const [territoryResponse, settlementsResponse, resourcesResponse, mapResponse] = await Promise.all([
-        fetch(`/api/game/${gameId}/territories`),
-        fetch(`/api/game/${gameId}/settlements?territoryId=${territoryId}`),
-        fetch(`/api/game/${gameId}/resources`),
-        fetch(`/api/game/${gameId}/map`),
-      ]);
+      setLoadError(null);
+      try {
+        const [territoryResponse, settlementsResponse, resourcesResponse, mapResponse] = await Promise.all([
+          fetch(`/api/game/${gameId}/territories`),
+          fetch(`/api/game/${gameId}/settlements?territoryId=${territoryId}`),
+          fetch(`/api/game/${gameId}/resources`),
+          fetch(`/api/game/${gameId}/map`),
+        ]);
 
-      const territoryList: GameTerritoryDto[] = await territoryResponse.json();
-      const territoryRecord = territoryList.find((entry) => entry.id === territoryId) || null;
-      setTerritory(territoryRecord);
-      setSettlements(await settlementsResponse.json());
+        if (!territoryResponse.ok || !settlementsResponse.ok || !resourcesResponse.ok || !mapResponse.ok) {
+          throw new Error('Failed to load your assigned territory.');
+        }
 
-      const resourceList: ResourceSiteDto[] = await resourcesResponse.json();
-      setResources(resourceList.filter((entry) => entry.territoryId === territoryId));
-      setMapData(await mapResponse.json());
+        const territoryList: GameTerritoryDto[] = await territoryResponse.json();
+        const territoryRecord = territoryList.find((entry) => entry.id === territoryId) || null;
+        setTerritory(territoryRecord);
+        setSettlements(await settlementsResponse.json());
+
+        const resourceList: ResourceSiteDto[] = await resourcesResponse.json();
+        setResources(resourceList.filter((entry) => entry.territoryId === territoryId));
+        setMapData(await mapResponse.json());
+      } catch (caughtError) {
+        setLoadError(caughtError instanceof Error ? caughtError.message : 'Failed to load your assigned territory.');
+      }
     }
 
     void loadTerritoryDetails();
@@ -184,24 +197,32 @@ export default function CreateRealmPage() {
     }
   }
 
-  if (loading || !territory) {
+  if (loading || (!territory && !loadError)) {
     return (
-      <main className="min-h-screen flex items-center justify-center">
-        <p className="font-heading text-lg text-ink-300">Loading assigned territory...</p>
-      </main>
+      <AppPage>
+        <LoadingState label="Loading assigned territory..." />
+      </AppPage>
     );
   }
 
-  return (
-    <main className="min-h-screen max-w-6xl mx-auto p-6">
-      <div className="mb-6">
-        <h1 className="text-3xl font-bold">Create Your Realm</h1>
-        <p className="text-ink-300">
-          {displayName ? `${displayName}, this is your assigned territory.` : 'This is your assigned territory.'}
-        </p>
-      </div>
+  if (loadError || !territory) {
+    return (
+      <AppPage>
+        <AppPageHeader title="Create Your Realm" />
+        <Alert tone="danger">{loadError ?? 'Your assigned territory could not be found.'}</Alert>
+      </AppPage>
+    );
+  }
 
-      {error ? <p className="mb-4 text-red-500">{error}</p> : null}
+  const missingRequiredFields = !name.trim() || !townName.trim() || !capitalHexId;
+
+  return (
+    <AppPage>
+      <AppPageHeader
+        title="Create Your Realm"
+        subtitle={displayName ? `${displayName}, this is your assigned territory.` : 'This is your assigned territory.'}
+      />
+      {error ? <Alert className="mb-4" tone="danger">{error}</Alert> : null}
 
       <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
         <Card variant="gold">
@@ -269,7 +290,7 @@ export default function CreateRealmPage() {
             <p className="text-sm text-ink-300">
               Your territory already has its own name. Choose your realm&apos;s name and the name and location of its capital city.
             </p>
-            <Input label="Realm Name" value={name} onChange={(event) => setName(event.target.value)} />
+            <Input label="Realm Name" value={name} onChange={(event) => setName(event.target.value)} required />
             <Select
               label="Government"
               options={GOVERNMENT_OPTIONS}
@@ -280,6 +301,7 @@ export default function CreateRealmPage() {
               label="Capital City Name"
               value={townName}
               onChange={(event) => setTownName(event.target.value)}
+              required
             />
             <div className="rounded-lg border border-ink-200/70 bg-parchment-50/70 px-4 py-3">
               <p className="font-heading text-sm font-medium text-ink-500">Capital Location</p>
@@ -326,17 +348,20 @@ export default function CreateRealmPage() {
               </div>
             </CheckboxChipGroup>
 
+            {missingRequiredFields ? (
+              <p className="text-sm text-ink-300">Enter a realm name and capital city name, and choose a capital site.</p>
+            ) : null}
             <Button
               variant="accent"
               className="w-full"
               onClick={() => void handleSubmit()}
-              disabled={saving || !name.trim() || !townName.trim() || !capitalHexId}
+              disabled={saving || missingRequiredFields}
             >
               {saving ? 'Creating...' : 'Create Realm'}
             </Button>
           </CardContent>
         </Card>
       </div>
-    </main>
+    </AppPage>
   );
 }

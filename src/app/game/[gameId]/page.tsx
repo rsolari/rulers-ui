@@ -83,7 +83,7 @@ export default function GameRedirect() {
         <CardContent>
           <div className="flex flex-col gap-4">
             <Input
-              label="Game Code"
+              label="Game or Claim Code"
               placeholder="Enter your invite code"
               value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase())}

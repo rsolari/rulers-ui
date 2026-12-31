@@ -55,6 +55,22 @@ function formatBlockers(blockers: ApiClientErrorPayload['blockers']) {
     .join(' · ');
 }
 
+const FRIENDLY_ERROR_MESSAGES: Record<string, string> = {
+  'Request body must be valid JSON': 'Something went wrong sending your request. Please try again.',
+  'realmId required': 'No realm selected.',
+  'Game membership required': 'You do not have access to this game.',
+  'Game access required': 'You do not have access to this game.',
+  'Realm access required': 'No realm selected.',
+  'Realm ownership required': 'You can only view your own realm.',
+  'GM access required': 'Only the GM can do that.',
+  'Internal server error': 'Something went wrong. Please try again.',
+};
+
+function friendlyErrorMessage(message: string | undefined) {
+  if (!message) return undefined;
+  return FRIENDLY_ERROR_MESSAGES[message.trim()] ?? message;
+}
+
 function parsePayload(data: unknown): Partial<ApiClientErrorPayload> {
   if (!isRecord(data)) {
     return {};
@@ -110,7 +126,7 @@ export async function parseApiResponse<T>(response: Response, fallback: string):
 
   if (!response.ok) {
     const payload = parsePayload(data);
-    const error = payload.error?.trim();
+    const error = friendlyErrorMessage(payload.error?.trim());
     const blockerSummary = formatBlockers(payload.blockers);
     const message = error
       ? blockerSummary ? `${error} - ${blockerSummary}` : error

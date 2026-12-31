@@ -276,10 +276,12 @@ body::before {
     radial-gradient(ellipse at 40% 80%, rgba(139,115,85,0.04) 0%, transparent 50%);
 }
 
-h1, h2, h3, h4, h5, h6 {
-  font-family: var(--font-heading);
-  color: var(--ink-600);
-  letter-spacing: 0.02em;
+@layer base {
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-heading);
+    color: var(--ink-600);
+    letter-spacing: 0.02em;
+  }
 }
 
 /* ---------- SEMANTIC TYPOGRAPHY CLASSES ---------- */

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -19,6 +19,38 @@ export default function LandingPage() {
     id: string; gmCode: string;
   } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [session, setSession] = useState<{ role: 'gm' | 'player'; gameId: string } | null>(null);
+  const [copiedGmCode, setCopiedGmCode] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    fetch('/api/auth/session', { cache: 'no-store' })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { role?: 'gm' | 'player' | null; gameId?: string | null } | null) => {
+        if (!cancelled && data?.role && data.gameId) {
+          setSession({ role: data.role, gameId: data.gameId });
+        }
+      })
+      .catch(() => {
+        // Landing still works without session lookup.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function copyGmCode(code: string) {
+    if (!navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedGmCode(true);
+      window.setTimeout(() => setCopiedGmCode(false), 2000);
+    } catch {
+      setCopiedGmCode(false);
+    }
+  }
 
   async function handleCreateGame() {
     if (!gameName.trim()) { setError('Please enter a game name'); return; }
@@ -138,12 +170,29 @@ export default function LandingPage() {
 
           {mode === 'landing' && (
             <div className="flex flex-col gap-3.5">
-              <Button size="lg" variant="accent" onClick={() => setMode('create')} className="w-full">
+              {session ? (
+                <Link href={`/game/${session.gameId}`} className="w-full">
+                  <Button size="lg" variant="accent" className="w-full">
+                    Return to Your Game
+                  </Button>
+                </Link>
+              ) : null}
+              <Button
+                size="lg"
+                variant={session ? 'outline-hero' : 'accent'}
+                onClick={() => setMode('create')}
+                className="w-full"
+              >
                 Create New Game
               </Button>
               <Button size="lg" variant="outline-hero" onClick={() => setMode('join')} className="w-full">
-                Join Existing Game
+                Join a Game
               </Button>
+              {session ? (
+                <p className="text-center font-body text-xs text-[rgba(245,234,214,0.8)]">
+                  Creating or joining another game switches this browser to that game.
+                </p>
+              ) : null}
             </div>
           )}
 
@@ -180,15 +229,20 @@ export default function LandingPage() {
             <Card variant="hero-gold">
               <CardHeader>
                 <Eyebrow>Your kingdom is founded</Eyebrow>
-                <CardTitle className="mt-1">Narrative Overlord Code</CardTitle>
+                <CardTitle className="mt-1">GM Code</CardTitle>
               </CardHeader>
               <CardContent>
                 <div className="flex flex-col gap-5">
                   <div>
-                    <p className="font-display text-[44px] font-bold text-gold-500 tracking-[0.32em] text-center py-3">
+                    <p className="break-all font-display text-2xl sm:text-4xl font-bold text-gold-500 tracking-[0.18em] sm:tracking-[0.28em] text-center py-3 leading-tight">
                       {createdGame.gmCode}
                     </p>
-                    <p className="font-body italic text-sm text-ink-400 text-center mt-1">
+                    <div className="mt-2 flex justify-center">
+                      <Button variant="outline" size="sm" onClick={() => void copyGmCode(createdGame.gmCode)}>
+                        {copiedGmCode ? 'Copied' : 'Copy GM Code'}
+                      </Button>
+                    </div>
+                    <p className="font-body italic text-sm text-ink-400 text-center mt-2">
                       Keep this secret — this is your GM access code.
                     </p>
                   </div>
@@ -213,8 +267,8 @@ export default function LandingPage() {
               <CardContent>
                 <div className="flex flex-col gap-5">
                   <Input
-                    label="Claim or GM Code"
-                    placeholder="Enter your invite code"
+                    label="Game or Claim Code"
+                    placeholder="Enter your game code"
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                     onKeyDown={(e) => e.key === 'Enter' && handleJoinGame()}
@@ -227,7 +281,7 @@ export default function LandingPage() {
                       Back
                     </Button>
                     <Button variant="accent" onClick={handleJoinGame} disabled={loading}>
-                      {loading ? 'Claiming...' : 'Claim Realm'}
+                      {loading ? 'Joining...' : 'Join Game'}
                     </Button>
                   </div>
                 </div>

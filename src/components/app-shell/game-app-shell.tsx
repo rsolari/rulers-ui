@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { GameShellHeader } from '@/components/app-shell/game-shell-header';
 import { GameShellNav } from '@/components/app-shell/game-shell-nav';
@@ -39,7 +40,9 @@ export function GameAppShell({ gameId, children }: GameAppShellProps) {
 
       if (!response.ok) {
         setShell(null);
-        setShellError('Unable to load game navigation.');
+        setShellError(response.status === 404
+          ? 'This game could not be found.'
+          : 'Unable to load game navigation. Please try again.');
         return;
       }
 
@@ -75,12 +78,13 @@ export function GameAppShell({ gameId, children }: GameAppShellProps) {
     return buildGameNavigation({
       gameId,
       pathname,
+      activeTab: searchParams.get('tab'),
       role: shell.session.role,
       initState: shell.game.initState,
       activeRealmId: shell.activeRealmId,
       isGmManagingRealm: shell.session.role === 'gm' && Boolean(shell.activeRealmId),
     });
-  }, [gameId, pathname, shell]);
+  }, [gameId, pathname, searchParams, shell]);
 
   if (loading && !shell) {
     return (
@@ -96,8 +100,13 @@ export function GameAppShell({ gameId, children }: GameAppShellProps) {
   if (!shell || shell.session.role === null || !navigation) {
     return (
       <div className="min-h-screen bg-parchment-50">
-        <div className="flex min-h-screen items-center justify-center p-6">
+        <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-6">
           <p className="font-heading text-lg text-ink-300">{shellError || 'Opening game...'}</p>
+          {shellError ? (
+            <Link href="/" className="font-heading text-sm font-semibold text-ink-500 underline hover:text-ink-700">
+              Back to home
+            </Link>
+          ) : null}
         </div>
       </div>
     );

@@ -34,37 +34,42 @@ export interface NobleActivity {
 
 export function deriveNobleActivity(noble: NobleActivityInput): NobleActivity {
   const lines: ActivityLine[] = [];
+  const addLine = (line: ActivityLine) => {
+    if (!lines.some((existing) => existing.label === line.label)) {
+      lines.push(line);
+    }
+  };
 
   // Life-status gates (highest priority)
   if (noble.isAlive === false) {
-    lines.push({ kind: 'deceased', label: 'Deceased' });
+    addLine({ kind: 'deceased', label: 'Deceased' });
   }
 
   if (noble.isPrisoner) {
-    lines.push({ kind: 'prisoner', label: 'Prisoner' });
+    addLine({ kind: 'prisoner', label: 'Prisoner' });
   }
 
   // Realm roles
   if (noble.isRuler) {
-    lines.push({ kind: 'ruler', label: 'Ruler' });
+    addLine({ kind: 'ruler', label: 'Ruler' });
   }
 
   if (noble.isHeir) {
-    lines.push({ kind: 'heir', label: 'Heir' });
+    addLine({ kind: 'heir', label: 'Heir' });
   }
 
   if (noble.isActingRuler) {
-    lines.push({ kind: 'acting_ruler', label: 'Acting Ruler' });
+    addLine({ kind: 'acting_ruler', label: 'Acting Ruler' });
   }
 
   // Office (governor / general / GOS leader)
   if (noble.title) {
-    lines.push({ kind: 'office', label: noble.title });
+    addLine({ kind: 'office', label: noble.title });
   }
 
   // GM freeform status
   if (noble.gmStatusText) {
-    lines.push({ kind: 'gm_status', label: noble.gmStatusText });
+    addLine({ kind: 'gm_status', label: noble.gmStatusText });
   }
 
   if (lines.length === 0) {

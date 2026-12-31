@@ -72,7 +72,7 @@ describe('TurnActionCard', () => {
       />,
     );
 
-    expect(screen.getByText('Revenue +1,500gc / season')).toBeInTheDocument();
+    expect(screen.getByText('Revenue +1,500gc / turn')).toBeInTheDocument();
     expect(screen.getByText('Turmoil +10')).toBeInTheDocument();
     expect(screen.getByText('Duration 1 year, expires Spring Y2')).toBeInTheDocument();
   });

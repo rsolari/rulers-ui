@@ -18,10 +18,12 @@ interface NobleActivityBadgeProps {
   noble: NobleActivityInput;
   /** Show only the summary as a single badge (default: false = show all lines). */
   compact?: boolean;
+  /** GM status text is only appropriate for GM views. */
+  includeGmStatus?: boolean;
 }
 
-export function NobleActivityBadge({ noble, compact }: NobleActivityBadgeProps) {
-  const activity = deriveNobleActivity(noble);
+export function NobleActivityBadge({ noble, compact, includeGmStatus = true }: NobleActivityBadgeProps) {
+  const activity = deriveNobleActivity(includeGmStatus ? noble : { ...noble, gmStatusText: null });
 
   if (compact) {
     const primaryKind = activity.lines[0]?.kind ?? 'idle';

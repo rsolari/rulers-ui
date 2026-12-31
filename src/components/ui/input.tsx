@@ -1,4 +1,6 @@
-import { forwardRef, type InputHTMLAttributes } from 'react';
+'use client';
+
+import { forwardRef, useId, type InputHTMLAttributes } from 'react';
 
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   label?: string;
@@ -6,7 +8,8 @@ interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 
 const Input = forwardRef<HTMLInputElement, InputProps>(
   ({ className = '', label, id, ...props }, ref) => {
-    const inputId = id || label?.toLowerCase().replace(/\s+/g, '-');
+    const generatedId = useId();
+    const inputId = id || (label ? `${generatedId}-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : undefined);
     return (
       <div className="flex flex-col gap-2">
         {label && (

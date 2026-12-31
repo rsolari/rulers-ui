@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import type { GameShellDto } from '@/types/shell';
@@ -13,9 +13,13 @@ interface GamePrimaryActionProps {
 
 export function GamePrimaryAction({ shell, onRefresh }: GamePrimaryActionProps) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
   const { game, session, activeRealmId, setup } = shell;
+  const gameBase = `/game/${game.id}`;
+  const currentTab = searchParams.get('tab');
 
   async function startGame() {
     setStarting(true);
@@ -38,12 +42,14 @@ export function GamePrimaryAction({ shell, onRefresh }: GamePrimaryActionProps) 
   }
 
   if (session.role === 'gm' && activeRealmId) {
-    return <LinkButton href={`/game/${game.id}/gm`} label="Return to GM View" />;
+    if (pathname === `${gameBase}/gm`) return null;
+    return <LinkButton href={`${gameBase}/gm`} label="Return to GM View" />;
   }
 
   if (session.role === 'gm') {
     if (game.initState === 'gm_world_setup') {
-      return <LinkButton href={`/game/${game.id}/setup`} label="Continue World Setup" />;
+      if (pathname === `${gameBase}/setup`) return null;
+      return <LinkButton href={`${gameBase}/setup`} label="Continue World Setup" />;
     }
 
     if (setup?.canStartGame && game.initState !== 'active' && game.initState !== 'completed') {
@@ -58,26 +64,32 @@ export function GamePrimaryAction({ shell, onRefresh }: GamePrimaryActionProps) 
     }
 
     if (game.initState !== 'active' && game.initState !== 'completed') {
-      return <LinkButton href={`/game/${game.id}/gm/realm-slots`} label="Manage Realm Slots" />;
+      if (pathname === `${gameBase}/gm/realm-slots`) return null;
+      return <LinkButton href={`${gameBase}/gm/realm-slots`} label="Manage Realm Slots" />;
     }
 
-    return <LinkButton href={`/game/${game.id}/gm?tab=turns#turn-review`} label="Review Turns" />;
+    if (pathname === `${gameBase}/gm` && currentTab === 'turns') return null;
+    return <LinkButton href={`${gameBase}/gm?tab=turns#turn-review`} label="Review Turns" />;
   }
 
   if (session.role === 'player') {
     if (!activeRealmId) {
-      return <LinkButton href={`/game/${game.id}/create-realm`} label="Create Realm" />;
+      if (pathname === `${gameBase}/create-realm`) return null;
+      return <LinkButton href={`${gameBase}/create-realm`} label="Create Realm" />;
     }
 
     if (game.initState === 'active') {
-      return <LinkButton href={`/game/${game.id}/realm/report`} label="Turn Report" />;
+      if (pathname === `${gameBase}/realm/report`) return null;
+      return <LinkButton href={`${gameBase}/realm/report`} label="Turn Report" />;
     }
 
     if (game.initState === 'completed') {
-      return <LinkButton href={`/game/${game.id}/realm`} label="View Realm" />;
+      if (pathname === `${gameBase}/realm`) return null;
+      return <LinkButton href={`${gameBase}/realm`} label="View Realm" />;
     }
 
-    return <LinkButton href={`/game/${game.id}/realm`} label="Continue Setup" />;
+    if (pathname === `${gameBase}/realm`) return null;
+    return <LinkButton href={`${gameBase}/realm`} label="Setup Checklist" />;
   }
 
   return null;

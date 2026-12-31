@@ -53,6 +53,14 @@ describe('api-client', () => {
     }, { status: 400 }), 'Failed')).rejects.toThrow('Setup is incomplete - Ruler: create ruler');
   });
 
+  it('translates technical server errors into player-facing copy', async () => {
+    await expect(parseApiResponse(jsonResponse({
+      error: 'Request body must be valid JSON',
+    }, { status: 400 }), 'Failed')).rejects.toMatchObject({
+      message: 'Something went wrong sending your request. Please try again.',
+    });
+  });
+
   it('uses the fallback for non-JSON error bodies', async () => {
     await expect(parseApiResponse(new Response('<html></html>', { status: 500 }), 'Server failed'))
       .rejects.toThrow('Server failed');

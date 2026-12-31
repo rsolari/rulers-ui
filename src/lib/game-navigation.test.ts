@@ -79,6 +79,38 @@ describe('buildGameNavigation', () => {
     });
   });
 
+  it('marks only Review Turns active when the turns tab is open', () => {
+    const nav = buildGameNavigation({
+      gameId: 'game-1',
+      pathname: '/game/game-1/gm',
+      activeTab: 'turns',
+      role: 'gm',
+      initState: 'active',
+      activeRealmId: null,
+      isGmManagingRealm: false,
+    });
+
+    const items = nav.sections.flatMap((section) => section.items);
+    expect(items.find((item) => item.id === 'gm-dashboard')?.active).toBe(false);
+    expect(items.find((item) => item.id === 'review-turns')?.active).toBe(true);
+  });
+
+  it('keeps Review Turns inactive while another GM tab is open', () => {
+    const nav = buildGameNavigation({
+      gameId: 'game-1',
+      pathname: '/game/game-1/gm',
+      activeTab: 'realms',
+      role: 'gm',
+      initState: 'active',
+      activeRealmId: null,
+      isGmManagingRealm: false,
+    });
+
+    const items = nav.sections.flatMap((section) => section.items);
+    expect(items.find((item) => item.id === 'gm-dashboard')?.active).toBe(true);
+    expect(items.find((item) => item.id === 'review-turns')?.active).toBe(false);
+  });
+
   it('preserves GM managed realm query in realm links', () => {
     const nav = buildGameNavigation({
       gameId: 'game-1',

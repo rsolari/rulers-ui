@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { ValidationError } from '@/lib/api-errors';
 import { AuthError, requireRealmOwner, resolveSessionFromCookies } from '@/lib/auth';
-import { parseJsonBody } from '@/lib/route-handler';
 import { turnSelectorSchema } from '@/lib/turn-action-input';
 import { getTurnActorLabel } from '@/lib/turn-actors';
 import type { TurnReportRecord } from '@/types/turn';
@@ -25,8 +24,24 @@ export function parseTurnQuery<T>(request: Request, schema: z.ZodType<T>): T {
   return schema.parse(query);
 }
 
-export function parseOptionalTurnBody<T>(request: Request, schema: z.ZodType<T>): Promise<T> | T {
-  return request.body === null ? schema.parse({}) : parseJsonBody(request, schema);
+export async function parseOptionalTurnBody<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
+  if (request.body === null) {
+    return schema.parse({});
+  }
+
+  const text = await request.text();
+  if (!text.trim()) {
+    return schema.parse({});
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new ValidationError('Request body must be valid JSON');
+  }
+
+  return schema.parse(raw);
 }
 
 export async function requireTurnSession(gameId: string) {

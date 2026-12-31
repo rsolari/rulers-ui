@@ -17,7 +17,11 @@ import {
   type GOSOption,
   type SelectOption,
 } from '@/components/turn-actions/options';
-import { compareTurns } from '@/domain/constants';
+import {
+  ENTITY_TYPE_LABELS,
+  REPORT_STATUS_LABELS,
+  humanizeEnum,
+} from '@/lib/display-names';
 import type { EconomyProjectionDto } from '@/types/economy';
 import type { GOSType, TaxType } from '@/domain/types';
 import type { CurrentTurnResponseDto, TurnActionCreateDto, TurnActionRecord, TurnActionUpdateDto, TurnHistoryEntry } from '@/types/turn';
@@ -25,22 +29,21 @@ import type { CurrentTurnResponseDto, TurnActionCreateDto, TurnActionRecord, Tur
 interface PlayerTurnReportPanelProps {
   gameId: string;
   realmId: string;
-  compact?: boolean;
 }
 
 function formatFinancialActionSummary(action: TurnActionRecord, settlementOptions: SelectOption[]) {
   const settlement = lookupLabel(settlementOptions, action.settlementId);
 
   if (action.financialType === 'build') {
-    return `Build ${action.buildingType ?? 'building'}${settlement ? ` in ${settlement}` : ''}`;
+    return `Build ${humanizeEnum(action.buildingType, 'Building')}${settlement ? ` in ${settlement}` : ''}`;
   }
 
   if (action.financialType === 'recruit') {
-    return `Recruit ${action.troopType ?? 'troops'}${settlement ? ` at ${settlement}` : ''}`;
+    return `Recruit ${humanizeEnum(action.troopType, 'Troops')}${settlement ? ` at ${settlement}` : ''}`;
   }
 
   if (action.financialType === 'constructShip') {
-    return `Construct ${action.shipType ?? 'ship'}${settlement ? ` at ${settlement}` : ''}`;
+    return `Construct ${humanizeEnum(action.shipType, 'Ship')}${settlement ? ` at ${settlement}` : ''}`;
   }
 
   if (action.financialType === 'taxChange') {
@@ -50,7 +53,7 @@ function formatFinancialActionSummary(action: TurnActionRecord, settlementOption
   return action.description || 'Spending';
 }
 
-export function PlayerTurnReportPanel({ gameId, realmId, compact = false }: PlayerTurnReportPanelProps) {
+export function PlayerTurnReportPanel({ gameId, realmId }: PlayerTurnReportPanelProps) {
   const [currentTurn, setCurrentTurn] = useState<CurrentTurnResponseDto | null>(null);
   const [history, setHistory] = useState<TurnHistoryEntry[]>([]);
   const [settlementOptions, setSettlementOptions] = useState<SelectOption[]>([]);
@@ -62,6 +65,7 @@ export function PlayerTurnReportPanel({ gameId, realmId, compact = false }: Play
   const [savingActionId, setSavingActionId] = useState<string | null>(null);
   const [commentActionId, setCommentActionId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [dirtyActionIds, setDirtyActionIds] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState('');
 
   const refresh = useCallback(async () => {
@@ -191,11 +195,20 @@ export function PlayerTurnReportPanel({ gameId, realmId, compact = false }: Play
   }
 
   async function submitAll() {
+    if (dirtyActionIds.size > 0) {
+      setError('Save your action changes before submitting.');
+      return;
+    }
+
     setSubmitting(true);
     setError('');
 
     try {
-      await parseResponse(await fetch(`/api/game/${gameId}/turn/submit`, { method: 'POST' }));
+      await parseResponse(await fetch(`/api/game/${gameId}/turn/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      }));
       await refresh();
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Failed to submit turn');
@@ -217,16 +230,6 @@ export function PlayerTurnReportPanel({ gameId, realmId, compact = false }: Play
       currentSeason: currentTurn.game.currentSeason,
     }
     : null;
-  const financialActionsTaken = [
-    ...actions,
-    ...history.flatMap((entry) => entry.actions),
-  ]
-    .filter((action) =>
-      action.kind === 'financial'
-      && (action.status === 'submitted' || action.status === 'pending' || action.status === 'resolved'),
-    )
-    .sort((left, right) => compareTurns(right, left) || left.sortOrder - right.sortOrder);
-
   const lastTurn = history.length > 0 ? history[0] : null;
   const olderHistory = history.length > 1 ? history.slice(1) : [];
 
@@ -265,13 +268,18 @@ export function PlayerTurnReportPanel({ gameId, realmId, compact = false }: Play
                   Year {currentTurn.game.currentYear}, {currentTurn.game.currentSeason}
                 </Badge>
               ) : null}
-              {realm?.report ? <Badge>{realm.report.status}</Badge> : null}
+              {realm?.report ? <Badge>{REPORT_STATUS_LABELS[realm.report.status] ?? realm.report.status}</Badge> : null}
             </div>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
           {error ? <p className="text-sm text-red-600">{error}</p> : null}
-          <p className="text-sm text-ink-300">Submit to lock your orders. Financial orders execute when the GM advances the season.</p>
+          <p className="text-sm text-ink-300">Submit to lock your orders. Financial orders execute when the GM advances the turn.</p>
+          {dirtyActionIds.size > 0 ? (
+            <p className="text-sm font-semibold text-amber-700" role="status">
+              Save or discard your unsaved action changes before submitting.
+            </p>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => void createNewAction('political')} disabled={!isEditable}>
               Add Political Action
@@ -279,7 +287,7 @@ export function PlayerTurnReportPanel({ gameId, realmId, compact = false }: Play
             <Button variant="outline" size="sm" onClick={() => void createNewAction('financial')} disabled={!isEditable}>
               Add Financial Action
             </Button>
-            <Button variant="accent" size="sm" onClick={() => void submitAll()} disabled={!isEditable || submitting}>
+            <Button variant="accent" size="sm" onClick={() => void submitAll()} disabled={!isEditable || submitting || dirtyActionIds.size > 0}>
               {submitting ? 'Submitting...' : 'Submit All'}
             </Button>
           </div>
@@ -298,9 +306,16 @@ export function PlayerTurnReportPanel({ gameId, realmId, compact = false }: Play
                   gosOptions={gosOptions}
                   editable={isEditable && action.status === 'draft'}
                   commentable
+                  commentPlaceholder="Leave a note for the GM."
                   taxProjectionContext={taxProjectionContext}
                   saving={savingActionId === action.id}
                   commentSaving={commentActionId === action.id}
+                  onDirtyChange={(dirty) => setDirtyActionIds((current) => {
+                    const next = new Set(current);
+                    if (dirty) next.add(action.id);
+                    else next.delete(action.id);
+                    return next;
+                  })}
                   onSave={(patch) => saveAction(action.id, patch)}
                   onDelete={action.status === 'draft' ? async () => removeAction(action.id) : undefined}
                   onComment={(body) => addComment(action.id, body)}
@@ -325,7 +340,7 @@ export function PlayerTurnReportPanel({ gameId, realmId, compact = false }: Play
                       <Badge variant="gold">
                         Y{pending.originatingTurn.year} {pending.originatingTurn.season}
                       </Badge>
-                      <Badge>{pending.entityType}</Badge>
+                      <Badge>{ENTITY_TYPE_LABELS[pending.entityType] ?? humanizeEnum(pending.entityType)}</Badge>
                       <Badge>{pending.turnsRemaining} turn{pending.turnsRemaining === 1 ? '' : 's'} remaining</Badge>
                     </div>
                     <p className="text-sm font-medium text-ink-600">
@@ -387,43 +402,7 @@ export function PlayerTurnReportPanel({ gameId, realmId, compact = false }: Play
         </Card>
       ) : null}
 
-      {compact ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Financial Orders</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {financialActionsTaken.length === 0 ? (
-              <p className="text-sm text-ink-300">No submitted financial actions yet.</p>
-            ) : (
-              financialActionsTaken.map((action) => (
-                <div key={`financial-${action.id}:${action.updatedAt ?? ''}`} className="rounded border border-ink-100 p-3">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="gold">Y{action.year} {action.season}</Badge>
-                        <Badge>{action.financialType ?? 'financial'}</Badge>
-                        <Badge>{action.status === 'resolved' ? action.outcome : action.status}</Badge>
-                      </div>
-                      <p className="text-sm font-medium text-ink-600">
-                        {formatFinancialActionSummary(action, settlementOptions)}
-                      </p>
-                      {action.resolutionSummary || action.description ? (
-                        <p className="text-sm text-ink-400">{action.resolutionSummary || action.description}</p>
-                      ) : null}
-                    </div>
-                    {action.cost > 0 ? (
-                      <Badge>Cost {action.cost.toLocaleString()}gc</Badge>
-                    ) : null}
-                  </div>
-                </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {!compact && olderHistory.length > 0 ? (
+      {olderHistory.length > 0 ? (
         <div className="space-y-4">
           <h2 className="font-heading text-2xl font-semibold text-ink-600">Past Turns</h2>
           <TurnHistoryList history={olderHistory} settlementOptions={settlementOptions} realmOptions={realmOptions} nobleOptions={nobleOptions} />

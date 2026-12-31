@@ -9,6 +9,7 @@ interface ActionCommentsProps {
   comments: ActionCommentRecord[];
   canComment?: boolean;
   saving?: boolean;
+  placeholder?: string;
   onCreateComment?: (body: string) => Promise<void>;
 }
 
@@ -16,6 +17,7 @@ export function ActionComments({
   comments,
   canComment = false,
   saving = false,
+  placeholder = 'Leave a note for the GM.',
   onCreateComment,
 }: ActionCommentsProps) {
   const [body, setBody] = useState('');
@@ -55,7 +57,7 @@ export function ActionComments({
             rows={3}
             value={body}
             onChange={(event) => setBody(event.target.value)}
-            placeholder="Leave a note for the player or GM."
+            placeholder={placeholder}
           />
           <div className="flex justify-end">
             <Button variant="outline" size="sm" onClick={() => void submitComment()} disabled={saving || !body.trim()}>

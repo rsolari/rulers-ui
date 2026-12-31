@@ -1,4 +1,6 @@
-import { forwardRef, type TextareaHTMLAttributes } from 'react';
+'use client';
+
+import { forwardRef, useId, type TextareaHTMLAttributes } from 'react';
 
 interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
   label?: string;
@@ -6,7 +8,8 @@ interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
 
 const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
   ({ className = '', label, id, rows = 4, ...props }, ref) => {
-    const textareaId = id || label?.toLowerCase().replace(/\s+/g, '-');
+    const generatedId = useId();
+    const textareaId = id || (label ? `${generatedId}-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : undefined);
 
     return (
       <div className="flex flex-col gap-2">

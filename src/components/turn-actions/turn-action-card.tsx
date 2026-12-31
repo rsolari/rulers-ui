@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -14,6 +14,7 @@ import { ActionKindBadge, ActionOutcomeBadge, ActionStatusBadge } from '@/compon
 import { lookupLabel, type SelectOption } from '@/components/turn-actions/options';
 import { Badge } from '@/components/ui/badge';
 import { TogglePill } from '@/components/ui/toggle-pill';
+import { FINANCIAL_TYPE_LABELS, humanizeEnum } from '@/lib/display-names';
 
 const BUILDING_OPTIONS = Object.entries(BUILDING_DEFS).map(([value, def]) => {
   const sizeData = BUILDING_SIZE_DATA[def.size];
@@ -23,7 +24,7 @@ const BUILDING_OPTIONS = Object.entries(BUILDING_DEFS).map(([value, def]) => {
 
   return {
     value,
-    label: `${value} (${def.size}, ${sizeData.buildCost.toLocaleString()}gc, ${sizeData.buildTime} turn${sizeData.buildTime === 1 ? '' : 's'}${prerequisiteLabel})`,
+    label: `${humanizeEnum(value)} (${def.size}, ${sizeData.buildCost.toLocaleString()}gc, ${sizeData.buildTime} turn${sizeData.buildTime === 1 ? '' : 's'}${prerequisiteLabel})`,
   };
 });
 const TROOP_OPTIONS = Object.entries(TROOP_DEFS).map(([value, def]) => {
@@ -33,7 +34,7 @@ const TROOP_OPTIONS = Object.entries(TROOP_DEFS).map(([value, def]) => {
 
   return {
     value,
-    label: `${value} (${def.class}, ${def.upkeep.toLocaleString()}gc/season${prerequisiteLabel})`,
+    label: `${humanizeEnum(value)} (${def.class}, ${def.upkeep.toLocaleString()}gc/turn${prerequisiteLabel})`,
   };
 });
 const SHIP_OPTIONS = Object.entries(SHIP_DEFS).map(([value, def]) => {
@@ -43,16 +44,10 @@ const SHIP_OPTIONS = Object.entries(SHIP_DEFS).map(([value, def]) => {
 
   return {
     value,
-    label: `${value} (${def.class}, ${def.buildCost.toLocaleString()}gc, ${def.buildTime} turn${def.buildTime === 1 ? '' : 's'}${prerequisiteLabel})`,
+    label: `${humanizeEnum(value)} (${def.class}, ${def.buildCost.toLocaleString()}gc, ${def.buildTime} turn${def.buildTime === 1 ? '' : 's'}${prerequisiteLabel})`,
   };
 });
-const FINANCIAL_TYPE_OPTIONS = [
-  { value: 'build', label: 'Build' },
-  { value: 'recruit', label: 'Recruit' },
-  { value: 'constructShip', label: 'Construct Ship' },
-  { value: 'taxChange', label: 'Tax Change' },
-  { value: 'spending', label: 'Spending' },
-];
+const FINANCIAL_TYPE_OPTIONS = Object.entries(FINANCIAL_TYPE_LABELS).map(([value, label]) => ({ value, label }));
 const TAX_OPTIONS = [
   { value: 'Tribute', label: 'Tribute' },
   { value: 'Levy', label: 'Levy' },
@@ -85,8 +80,10 @@ interface TurnActionCardProps {
   editable?: boolean;
   gmExecutable?: boolean;
   commentable?: boolean;
+  commentPlaceholder?: string;
   saving?: boolean;
   commentSaving?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
   gosOptions?: Array<{ value: string; label: string; type: GOSType }>;
   onSave?: (patch: TurnActionUpdateDto) => Promise<void>;
   onDelete?: () => Promise<void>;
@@ -225,7 +222,7 @@ function TaxImpactBadges({
   return (
     <div className="flex flex-wrap gap-2 text-xs">
       <Badge variant={impact.revenueDelta >= 0 ? 'green' : 'red'}>
-        Revenue {formatSignedGc(impact.revenueDelta)} / season
+        Revenue {formatSignedGc(impact.revenueDelta)} / turn
       </Badge>
       <Badge variant={impact.turmoilDelta > 0 ? 'red' : impact.turmoilDelta < 0 ? 'green' : 'default'}>
         Turmoil {formatSignedInteger(impact.turmoilDelta)}
@@ -316,7 +313,7 @@ function ResolutionMetadata({
 }: {
   action: TurnActionRecord;
 }) {
-  const hasResolution = action.status !== 'draft' || action.outcome !== 'pending' || action.resolutionSummary || action.resolutionRolls.length > 0;
+  const hasResolution = action.outcome !== 'pending' || Boolean(action.resolutionSummary) || action.resolutionRolls.length > 0;
   if (!hasResolution) return null;
 
   return (
@@ -376,11 +373,11 @@ function ReadOnlySummary({
   const lines: string[] = [];
 
   if (action.financialType === 'build') {
-    lines.push(`Build ${action.buildingType ?? 'building'}${settlement ? ` in ${settlement}` : ''}`);
+    lines.push(`Build ${humanizeEnum(action.buildingType, 'Building')}${settlement ? ` in ${settlement}` : ''}`);
   } else if (action.financialType === 'recruit') {
-    lines.push(`Recruit ${action.troopType ?? 'troops'}${settlement ? ` at ${settlement}` : ''}`);
+    lines.push(`Recruit ${humanizeEnum(action.troopType, 'Troops')}${settlement ? ` at ${settlement}` : ''}`);
   } else if (action.financialType === 'constructShip') {
-    lines.push(`Construct ${action.shipType ?? 'ship'}${settlement ? ` at ${settlement}` : ''}`);
+    lines.push(`Construct ${humanizeEnum(action.shipType, 'Ship')}${settlement ? ` at ${settlement}` : ''}`);
   } else if (action.financialType === 'taxChange') {
     lines.push(`Change tax to ${action.taxType ?? '?'}`);
   } else if (action.financialType === 'spending') {
@@ -390,7 +387,7 @@ function ReadOnlySummary({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <Badge variant="default">{action.financialType ?? 'spending'}</Badge>
+        <Badge variant="default">{FINANCIAL_TYPE_LABELS[action.financialType ?? 'spending'] ?? 'Spending'}</Badge>
         <span className="text-ink-600">{lines[0]}</span>
         {action.cost > 0 && <Badge>Cost: {action.cost}</Badge>}
         {action.cost < 0 && <Badge variant="green">Recovery: {Math.abs(action.cost)}gc</Badge>}
@@ -412,8 +409,10 @@ export function TurnActionCard({
   editable = false,
   gmExecutable = false,
   commentable = false,
+  commentPlaceholder = 'Leave a note for the GM.',
   saving = false,
   commentSaving = false,
+  onDirtyChange,
   gosOptions = [],
   onSave,
   onDelete,
@@ -422,6 +421,21 @@ export function TurnActionCard({
   const [draft, setDraft] = useState<TurnActionUpdateDto>(() => createDraftState(action));
   const [showEventForm, setShowEventForm] = useState(false);
   const [eventDraft, setEventDraft] = useState({ title: '', description: '' });
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  const savedDraft = getDraftPatch(action.kind, createDraftState(action));
+  const currentDraft = getDraftPatch(action.kind, draft);
+  const isDirty = JSON.stringify(currentDraft) !== JSON.stringify(savedDraft);
+
+  useEffect(() => {
+    onDirtyChangeRef.current = onDirtyChange;
+  }, [onDirtyChange]);
+
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
+
+  useEffect(() => () => onDirtyChangeRef.current?.(false), []);
 
   useEffect(() => {
     if (!editable || draft.financialType !== 'build' || draft.allottedGosId) return;
@@ -508,7 +522,7 @@ export function TurnActionCard({
           <div className="flex flex-wrap items-center gap-2">
             <ActionKindBadge kind={action.kind} />
             <ActionStatusBadge status={action.status} />
-            <ActionOutcomeBadge outcome={action.outcome} />
+            {action.outcome !== 'pending' ? <ActionOutcomeBadge outcome={action.outcome} /> : null}
           </div>
         </div>
       </CardHeader>
@@ -741,13 +755,33 @@ export function TurnActionCard({
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 pt-3">
           <div className="text-xs text-ink-300">
-            Created {action.createdAt ? new Date(action.createdAt).toLocaleString() : 'unknown'}
+            {isDirty && editable ? 'Unsaved changes' : null}
           </div>
           <div className="flex flex-wrap gap-2">
             {editable && onDelete ? (
-              <Button variant="destructive" size="sm" onClick={() => void onDelete()} disabled={saving}>
-                Delete
-              </Button>
+              confirmingDelete ? (
+                <>
+                  <span className="self-center text-xs font-semibold text-red-700">Delete this action?</span>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => {
+                      setConfirmingDelete(false);
+                      void onDelete();
+                    }}
+                    disabled={saving}
+                  >
+                    Confirm Delete
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => setConfirmingDelete(false)} disabled={saving}>
+                    Cancel
+                  </Button>
+                </>
+              ) : (
+                <Button variant="destructive" size="sm" onClick={() => setConfirmingDelete(true)} disabled={saving}>
+                  Delete
+                </Button>
+              )
             ) : null}
             {(editable || gmExecutable) && onSave ? (
               <Button
@@ -781,6 +815,7 @@ export function TurnActionCard({
         <ActionComments
           comments={action.comments}
           canComment={commentable}
+          placeholder={commentPlaceholder}
           saving={commentSaving}
           onCreateComment={onComment}
         />

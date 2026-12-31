@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { getRuleChapters } from '@/lib/rules';
 import { RulesSidebar } from './sidebar';
 import { RulesHelpLayoutClient, RulesHelpHeaderButton } from './rules-help-layout-client';
+import { RulesBackToGame } from './rules-back-to-game';
 
 export const metadata: Metadata = { title: "Rulebook" };
 
@@ -18,11 +19,12 @@ export default function RulesLayout({ children }: { children: React.ReactNode })
               RULERS
             </Link>
             <nav className="flex items-center gap-6 font-heading text-sm tracking-wide">
+              <RulesBackToGame />
               <Link href="/rules" className="text-ink-400 hover:text-ink-600 transition-colors font-semibold">
                 Rulebook
               </Link>
               <Link href="/" className="text-ink-400 hover:text-ink-600 transition-colors">
-                Play
+                Home
               </Link>
               <RulesHelpHeaderButton />
             </nav>

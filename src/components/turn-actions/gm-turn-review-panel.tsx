@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { TurnActionCard } from '@/components/turn-actions/turn-action-card';
 import { TurnEventCard } from '@/components/turn-actions/turn-event-card';
+import { REPORT_STATUS_LABELS, humanizeEnum } from '@/lib/display-names';
 import { parseResponse } from '@/components/turn-actions/api-client';
 import {
   toNobleOptions,
@@ -189,7 +190,7 @@ export function GmTurnReviewPanel({ gameId }: GmTurnReviewPanelProps) {
               {realms.length - unsubmittedRealms.length}/{realms.length} realms submitted
               {unsubmittedRealms.length > 0 && (
                 <span className="ml-2 text-ink-300">
-                  (waiting: {unsubmittedRealms.map((r) => r.realmName).join(', ')})
+                  {' '}(waiting: {unsubmittedRealms.map((r) => r.realmName).join(', ')})
                 </span>
               )}
             </div>
@@ -200,7 +201,7 @@ export function GmTurnReviewPanel({ gameId }: GmTurnReviewPanelProps) {
             ) : advanceConfirm ? (
               <div className="flex items-center gap-2">
                 <span className="text-sm text-ink-400">
-                  Advance the season? Unsubmitted drafts will expire.
+                  Advance the turn? Unsubmitted drafts will expire.
                 </span>
                 <Button variant="accent" size="sm" onClick={() => void advanceTurn()} disabled={advancing}>
                   {advancing ? 'Advancing...' : 'Confirm'}
@@ -222,7 +223,7 @@ export function GmTurnReviewPanel({ gameId }: GmTurnReviewPanelProps) {
           </CardHeader>
           <CardContent className="space-y-3">
             {resolutionQueue.length === 0 ? (
-              <p className="text-sm text-ink-300">No actions or events need GM resolution. Submitted financial orders run when the season advances.</p>
+              <p className="text-sm text-ink-300">No actions or events need GM resolution. Submitted financial orders run when the turn advances.</p>
             ) : (
               resolutionQueue.map((item) => {
                 const action = item.action;
@@ -242,7 +243,9 @@ export function GmTurnReviewPanel({ gameId }: GmTurnReviewPanelProps) {
                           {action?.cost ? <Badge>Cost {action.cost.toLocaleString()}gc</Badge> : null}
                         </div>
                         <p className="text-sm font-semibold text-ink-600">
-                          {action ? action.description || action.actionWords.join(', ') || action.kind : event?.title ?? event?.kind}
+                          {action
+                            ? action.description || action.actionWords.join(', ') || humanizeEnum(action.kind)
+                            : event?.title ?? humanizeEnum(event?.kind)}
                         </p>
                         {item.assignedNoble ? (
                           <p className="text-xs text-ink-400">
@@ -250,7 +253,30 @@ export function GmTurnReviewPanel({ gameId }: GmTurnReviewPanelProps) {
                           </p>
                         ) : null}
                       </div>
-                      <Badge variant="default">Audience: {audienceNames || 'none'}</Badge>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="default">Audience: {audienceNames || 'none'}</Badge>
+                        {(action || item.realmId) ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              if (item.realmId) {
+                                setCollapsedRealms((prev) => {
+                                  const next = new Set(prev);
+                                  next.delete(item.realmId!);
+                                  return next;
+                                });
+                              }
+                              window.requestAnimationFrame(() => {
+                                const targetId = action ? `action-${action.id}` : item.realmId ? `realm-review-${item.realmId}` : null;
+                                if (targetId) document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                              });
+                            }}
+                          >
+                            Go to {action ? 'action' : 'realm'}
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
                 );
@@ -264,7 +290,7 @@ export function GmTurnReviewPanel({ gameId }: GmTurnReviewPanelProps) {
           realms.map((realm) => {
             const isCollapsed = collapsedRealms.has(realm.realmId);
             return (
-              <Card key={realm.realmId} variant="gold">
+                <Card key={realm.realmId} variant="gold" id={`realm-review-${realm.realmId}`}>
                 <CardHeader>
                   <button
                     type="button"
@@ -281,7 +307,7 @@ export function GmTurnReviewPanel({ gameId }: GmTurnReviewPanelProps) {
                       <CardTitle className="text-lg">{realm.realmName}</CardTitle>
                       <Badge variant="default">{realm.actions.length} action{realm.actions.length !== 1 ? 's' : ''}</Badge>
                     </div>
-                    {realm.report ? <Badge>{realm.report.status}</Badge> : <Badge>No report</Badge>}
+                    {realm.report ? <Badge>{REPORT_STATUS_LABELS[realm.report.status] ?? realm.report.status}</Badge> : <Badge>No report</Badge>}
                   </button>
                 </CardHeader>
                 {!isCollapsed && (
@@ -298,19 +324,21 @@ export function GmTurnReviewPanel({ gameId }: GmTurnReviewPanelProps) {
                       <p className="text-sm text-ink-300">No actions submitted for this realm yet.</p>
                     ) : (
                       realm.actions.map((action: TurnActionRecord) => (
-                        <TurnActionCard
-                          key={`${action.id}:${action.updatedAt ?? ''}`}
-                          action={action}
-                          settlementOptions={settlementOptions}
-                          realmOptions={realmOptions}
-                          nobleOptions={nobleOptionsByRealm[realm.realmId] ?? []}
-                          gmExecutable={action.kind === 'political'}
-                          commentable
-                          saving={savingActionId === action.id}
-                          commentSaving={commentActionId === action.id}
-                          onSave={action.kind === 'political' ? (patch) => saveAction(action.id, patch) : undefined}
-                          onComment={(body) => addComment(action.id, body)}
-                        />
+                        <div key={`${action.id}:${action.updatedAt ?? ''}`} id={`action-${action.id}`}>
+                          <TurnActionCard
+                            action={action}
+                            settlementOptions={settlementOptions}
+                            realmOptions={realmOptions}
+                            nobleOptions={nobleOptionsByRealm[realm.realmId] ?? []}
+                            gmExecutable={action.kind === 'political'}
+                            commentable
+                            commentPlaceholder="Leave a note for the player."
+                            saving={savingActionId === action.id}
+                            commentSaving={commentActionId === action.id}
+                            onSave={action.kind === 'political' ? (patch) => saveAction(action.id, patch) : undefined}
+                            onComment={(body) => addComment(action.id, body)}
+                          />
+                        </div>
                       ))
                     )}
                   </CardContent>

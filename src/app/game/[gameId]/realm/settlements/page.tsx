@@ -11,9 +11,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Input } from '@/components/ui/input';
 import { InlineMutationMessage } from '@/components/ui/mutation-feedback';
 import { Select } from '@/components/ui/select';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import { AppPage, AppPageHeader } from '@/components/layout/app-page';
 import { NobleAssignmentSelect } from '@/components/governance/NobleAssignmentSelect';
 import { useRole } from '@/hooks/use-role';
 import { getApiErrorMessage, requestJson } from '@/lib/api-client';
+import { humanizeEnum } from '@/lib/display-names';
 import { BUILDING_DEFS, getEligibleBuildingUpgradeTargets, SETTLEMENT_DATA } from '@/domain/constants';
 import type { BuildingSize, BuildingType, SettlementKind, SettlementSize } from '@/domain/types';
 
@@ -125,6 +128,7 @@ export default function SettlementsPage() {
   const [nobles, setNobles] = useState<Noble[]>([]);
   const [gosOptions, setGosOptions] = useState<GOSOption[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
   const isSetup = initState === 'parallel_final_setup' || initState === 'ready_to_start' || isGmManaging;
   const queueTurnAction = role === 'player' && initState === 'active';
@@ -132,7 +136,10 @@ export default function SettlementsPage() {
   const canUpgrade = isSetup;
 
   useEffect(() => {
-    if (!realmId) return;
+    if (!realmId) {
+      setLoading(false);
+      return;
+    }
 
     async function loadSettlementsPage() {
       setLoadError(null);
@@ -140,13 +147,15 @@ export default function SettlementsPage() {
         const [settlementList, nobleList, gosList] = await Promise.all([
           requestJson<Settlement[]>(`/api/game/${gameId}/settlements?realmId=${realmId}`, { cache: 'no-store' }, 'Failed to load settlements'),
           requestJson<Noble[]>(`/api/game/${gameId}/nobles?realmId=${realmId}`, { cache: 'no-store' }, 'Failed to load nobles'),
-          requestJson<GOSOption[]>(`/api/game/${gameId}/gos?realmId=${realmId}`, { cache: 'no-store' }, 'Failed to load GOS'),
+          requestJson<GOSOption[]>(`/api/game/${gameId}/gos?realmId=${realmId}`, { cache: 'no-store' }, 'Failed to load G.O.S.'),
         ]);
         setSettlements(settlementList);
         setNobles(nobleList);
         setGosOptions(gosList);
       } catch (error) {
         setLoadError(getApiErrorMessage(error, 'Failed to load settlements'));
+      } finally {
+        setLoading(false);
       }
     }
 
@@ -351,7 +360,7 @@ export default function SettlementsPage() {
             realmIds: [realmId],
           }),
         },
-        'Failed to create GOS',
+        'Failed to create G.O.S.',
       );
       const newOption: GOSOption = {
         id: created.id,
@@ -365,16 +374,16 @@ export default function SettlementsPage() {
           setBuildingOptions(await requestJson<BuildingOption[]>(
             `/api/game/${gameId}/settlements/${buildSettlementId}/buildings`,
             { cache: 'no-store' },
-            'GOS created, but failed to refresh building options',
+            'G.O.S. created, but failed to refresh building options',
           ));
         } catch (error) {
-          setBuildError(getApiErrorMessage(error, 'GOS created, but failed to refresh building options'));
+          setBuildError(getApiErrorMessage(error, 'G.O.S. created, but failed to refresh building options'));
         }
       }
       setShowCreateGosForm(false);
       setNewGosName('');
     } catch (error) {
-      setCreateGosError(getApiErrorMessage(error, 'Failed to create GOS'));
+      setCreateGosError(getApiErrorMessage(error, 'Failed to create G.O.S.'));
     } finally {
       setCreatingGos(false);
     }
@@ -550,7 +559,7 @@ export default function SettlementsPage() {
 
     return {
       value: option.targetType,
-      label: `${option.targetType} [${option.category}]${statusLabel}`,
+      label: `${humanizeEnum(option.targetType)} [${option.category}]${statusLabel}`,
       disabled: !option.canUpgrade,
     };
   });
@@ -559,16 +568,35 @@ export default function SettlementsPage() {
     return nobles.filter((noble) => noble.id === currentNobleId || noble.officeAssignments.length === 0);
   }
 
+  if (loading) {
+    return (
+      <AppPage>
+        <LoadingState label="Loading settlements..." />
+      </AppPage>
+    );
+  }
+
+  if (!realmId) {
+    return (
+      <AppPage>
+        <EmptyState
+          title="No realm selected"
+          description="Choose a realm to view its settlements and buildings."
+        />
+      </AppPage>
+    );
+  }
+
   return (
-    <main className="min-h-screen p-6 max-w-6xl mx-auto">
-      <h1 className="text-3xl font-bold mb-2">Settlements</h1>
-      <p className="text-ink-300 mb-6">
-        {queueTurnAction
+    <AppPage>
+      <AppPageHeader
+        title="Settlements & Buildings"
+        subtitle={queueTurnAction
           ? 'Queue new construction for your Turn Report. Only the GM can upgrade existing buildings during active play.'
           : isSetup
             ? 'Name your settlements, assign governors, and manage buildings.'
             : 'View your settlements and buildings.'}
-      </p>
+      />
       {queuedBuilding ? (
         <p className="mb-4 text-sm text-green-700" role="status">
           Building draft added. Review and submit it in the <Link className="underline" href={`/game/${gameId}/realm/report`}>Turn Report</Link>.
@@ -583,7 +611,7 @@ export default function SettlementsPage() {
 
       {gosOptions.length > 0 && (
         <div className="mb-6 p-4 medieval-border rounded bg-parchment-800/30">
-          <p className="font-heading font-semibold text-sm mb-2">GOS Presence &amp; Building Unlocks</p>
+          <p className="font-heading font-semibold text-sm mb-2">G.O.S. Presence &amp; Building Unlocks</p>
           <div className="space-y-2">
             {(['Guild', 'Order', 'Society'] as const).map((gosType) => {
               const present = gosOptions.filter((g) => g.type === gosType);
@@ -661,15 +689,19 @@ export default function SettlementsPage() {
                       ) : null}
                     </form>
                   ) : (
-                    <CardTitle
-                      className={isSetup ? 'cursor-pointer hover:text-gold-400 transition-colors' : ''}
-                      onClick={isSetup ? () => startEditing(settlement) : undefined}
-                    >
-                      {settlement.name}
-                      {isSetup && (
-                        <span className="ml-2 text-sm font-normal text-ink-400">✎</span>
-                      )}
-                    </CardTitle>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CardTitle>{settlement.name}</CardTitle>
+                      {isSetup ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => startEditing(settlement)}
+                          aria-label={`Rename ${settlement.name}`}
+                        >
+                          Rename
+                        </Button>
+                      ) : null}
+                    </div>
                   )}
                   <div className="flex items-center gap-2">
                     <Badge variant="gold">{titleLabel}</Badge>
@@ -705,7 +737,7 @@ export default function SettlementsPage() {
                   <div className="grid grid-cols-3 gap-2 mb-4">
                     <p className="text-sm"><strong>Food Need:</strong> {data.foodNeed}</p>
                     <p className="text-sm"><strong>Max Troops:</strong> {data.maxTroops}</p>
-                    <p className="text-sm"><strong>Recruit/Season:</strong> {data.recruitPerSeason}</p>
+                    <p className="text-sm"><strong>Recruit/Turn:</strong> {data.recruitPerSeason}</p>
                   </div>
                 ) : (
                   <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
@@ -758,7 +790,7 @@ export default function SettlementsPage() {
                         return (
                           <div key={building.id} className="grid grid-cols-1 items-center gap-2 p-2 medieval-border rounded md:grid-cols-[1fr_auto_auto]">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-semibold">{building.type}</span>
+                              <span className="font-semibold">{humanizeEnum(building.type)}</span>
                               <Badge>{building.category}</Badge>
                               <Badge>{building.size}</Badge>
                               {ownerGos && !isSetup && (
@@ -780,7 +812,7 @@ export default function SettlementsPage() {
                                     disabled={buildingOwnerSavingId === building.id}
                                     aria-describedby={ownerError ? `building-owner-error-${building.id}` : undefined}
                                   >
-                                    <option value="">No GOS owner</option>
+                                    <option value="">No G.O.S. owner</option>
                                     {gosOptions.map((g) => (
                                       <option key={g.id} value={g.id}>{g.name} ({g.type})</option>
                                     ))}
@@ -839,6 +871,12 @@ export default function SettlementsPage() {
             </Card>
           );
         })}
+        {settlements.length === 0 && !loadError ? (
+          <EmptyState
+            title="No settlements yet"
+            description="Settlements will appear here once your realm is created."
+          />
+        ) : null}
       </div>
 
       {canBuild && buildSettlementId ? (
@@ -861,7 +899,10 @@ export default function SettlementsPage() {
               <>
                 <Select
                   label="Building Type"
-                  options={buildingSelectOptions}
+                  options={buildingSelectOptions.map((option) => ({
+                    ...option,
+                    label: `${humanizeEnum(option.value)}${option.label.slice(option.value.length)}`,
+                  }))}
                   value={selectedBuildingType}
                   onChange={(e) => selectBuildingType(e.target.value)}
                 />
@@ -949,7 +990,7 @@ export default function SettlementsPage() {
                     <p><strong>Category:</strong> {selectedOption.category}</p>
                     <p><strong>Size:</strong> {selectedOption.size}</p>
                     <p><strong>{queueTurnAction ? 'Estimated Cost:' : 'Cost:'}</strong> {selectedOption.cost.toLocaleString()}gc</p>
-                    <p><strong>Build Time:</strong> {selectedOption.constructionTurns} turn(s)</p>
+                    <p><strong>Build Time:</strong> {selectedOption.constructionTurns} {selectedOption.constructionTurns === 1 ? 'turn' : 'turns'}</p>
                     <p><strong>Uses Slot:</strong> {selectedOption.takesBuildingSlot ? 'Yes' : 'No'}</p>
                     {selectedOption.prerequisites.length > 0 && (
                       <div>
@@ -1042,7 +1083,7 @@ export default function SettlementsPage() {
                     <p><strong>Category:</strong> {selectedUpgradeOption.category}</p>
                     <p><strong>Target Size:</strong> {selectedUpgradeOption.targetSize}</p>
                     <p><strong>Upgrade Cost:</strong> {selectedUpgradeOption.cost.toLocaleString()}gc</p>
-                    <p><strong>Upgrade Time:</strong> {selectedUpgradeOption.constructionTurns} turn(s)</p>
+                    <p><strong>Upgrade Time:</strong> {selectedUpgradeOption.constructionTurns} {selectedUpgradeOption.constructionTurns === 1 ? 'turn' : 'turns'}</p>
                     {selectedUpgradeOption.prerequisites.length > 0 && (
                       <p><strong>Requires:</strong> {selectedUpgradeOption.prerequisites.join(', ')}</p>
                     )}
@@ -1089,6 +1130,6 @@ export default function SettlementsPage() {
           </DialogFooter>
         </Dialog>
       ) : null}
-    </main>
+    </AppPage>
   );
 }

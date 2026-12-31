@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { InlineMutationMessage } from '@/components/ui/mutation-feedback';
 import { useRole } from '@/hooks/use-role';
 import { getApiErrorMessage, requestJson } from '@/lib/api-client';
+import { humanizeEnum } from '@/lib/display-names';
 import type { GOSType } from '@/domain/types';
 
 const GOS_TYPE_OPTIONS = [
@@ -165,7 +166,6 @@ interface EditForm {
   monopolyProduct: string;
   alcoveNames: string;
   centreNames: string;
-  firstBuildingId: string;
   realmIds: string[];
 }
 
@@ -211,7 +211,7 @@ export default function GOSPage() {
       const gosPromise = requestJson<GOS[]>(`/api/game/${gameId}/gos?realmId=${realmId}`, {
         cache: 'no-store',
         signal: controller.signal,
-      }, 'Failed to load GOS');
+      }, 'Failed to load G.O.S.');
       const realmsPromise = role === 'gm'
         ? requestJson<RealmOption[]>(`/api/game/${gameId}/realms`, { signal: controller.signal }, 'Failed to load realms')
         : Promise.resolve([]);
@@ -225,7 +225,7 @@ export default function GOSPage() {
 
     void loadData().catch((error) => {
       if (!controller.signal.aborted) {
-        setLoadError(getApiErrorMessage(error, 'Failed to load GOS'));
+        setLoadError(getApiErrorMessage(error, 'Failed to load G.O.S.'));
       }
     });
 
@@ -241,7 +241,7 @@ export default function GOSPage() {
     setGosList(await requestJson<GOS[]>(
       `/api/game/${gameId}/gos?realmId=${realmId}`,
       { cache: 'no-store' },
-      'Failed to refresh GOS',
+      'Failed to refresh G.O.S.',
     ));
   }
 
@@ -275,7 +275,7 @@ export default function GOSPage() {
             focus: newFocus.trim() || null,
           }),
         },
-        'Failed to create GOS',
+        'Failed to create G.O.S.',
       );
       await reloadGosList();
       setNewName('');
@@ -284,7 +284,7 @@ export default function GOSPage() {
       setSelectedRealmIds(realmId ? [realmId] : []);
       setCreateOpen(false);
     } catch (error) {
-      setCreateError(getApiErrorMessage(error, 'Failed to create GOS'));
+      setCreateError(getApiErrorMessage(error, 'Failed to create G.O.S.'));
     } finally {
       setCreating(false);
     }
@@ -302,7 +302,6 @@ export default function GOSPage() {
       monopolyProduct: gos.monopolyProduct ?? '',
       alcoveNames: (gos.alcoveNames ?? []).join(', '),
       centreNames: (gos.centreNames ?? []).join(', '),
-      firstBuildingId: gos.firstBuildingId ?? '',
       realmIds: gos.realmIds,
     });
   }
@@ -330,18 +329,17 @@ export default function GOSPage() {
             monopolyProduct: editForm.type === 'Guild' ? (editForm.monopolyProduct || null) : null,
             alcoveNames: alcoveNames.length > 0 ? alcoveNames : null,
             centreNames: centreNames.length > 0 ? centreNames : null,
-            firstBuildingId: editForm.firstBuildingId || null,
             realmIds: editForm.realmIds,
           }),
         },
-        'Failed to update GOS',
+        'Failed to update G.O.S.',
       );
 
       await reloadGosList();
       setEditGosId(null);
       setEditForm(null);
     } catch (error) {
-      setEditError(getApiErrorMessage(error, 'Failed to update GOS'));
+      setEditError(getApiErrorMessage(error, 'Failed to update G.O.S.'));
     } finally {
       setSaving(false);
     }
@@ -378,19 +376,19 @@ export default function GOSPage() {
     <AppPage>
       <AppPageHeader
         title="Guilds, Orders & Societies"
-        subtitle="Manage organizations, shared memberships, assets, and income for the selected realm."
+        subtitle="Manage Guilds, Orders & Societies, shared memberships, assets, and income."
         actions={
-          <Button
-            variant="accent"
-            leftIcon={<Plus className="h-4 w-4" />}
-            onClick={() => {
-              setCreateError(null);
-              setCreateOpen(true);
-            }}
-            disabled={!realmId}
-          >
-            New
-          </Button>
+            <Button
+              variant="accent"
+              leftIcon={<Plus className="h-4 w-4" />}
+              onClick={() => {
+                setCreateError(null);
+                setCreateOpen(true);
+              }}
+              disabled={!realmId}
+            >
+              New G.O.S.
+            </Button>
         }
       />
 
@@ -407,7 +405,7 @@ export default function GOSPage() {
                 <div className="flex items-center gap-2">
                   <StatusPill tone="active">{gos.type}</StatusPill>
                   <StatusPill tone={gos.isShared ? 'success' : 'muted'}>
-                    {gos.isShared ? 'Shared' : 'Realm-specific'}
+                    {gos.isShared ? 'Shared' : 'Single realm'}
                   </StatusPill>
                   {isGM && (
                     <Button variant="outline" size="sm" leftIcon={<Edit className="h-4 w-4" />} onClick={() => openEditDialog(gos)}>Edit</Button>
@@ -434,8 +432,8 @@ export default function GOSPage() {
                   <div>
                     <span className="text-ink-300">Origin:</span>{' '}
                     {gos.creationSource.startsWith('tradition:')
-                      ? `${gos.creationSource.replace('tradition:', '')} tradition`
-                      : gos.creationSource}
+                      ? `${humanizeEnum(gos.creationSource.replace('tradition:', ''))} tradition`
+                      : humanizeEnum(gos.creationSource)}
                   </div>
                 )}
                 {gos.monopolyProduct && (
@@ -445,10 +443,10 @@ export default function GOSPage() {
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="text-ink-300">Present in:</span>
+                <span className="text-ink-300">Realms:</span>
                 {gos.realms.map((realm) => (
                   <StatusPill key={realm.id} tone={realm.isPrimary ? 'success' : 'muted'}>
-                    {realm.name}{realm.isPrimary ? ' (primary)' : ''}
+                    {realm.name}{realm.isPrimary && gos.realms.length > 1 ? ' (owner)' : ''}
                   </StatusPill>
                 ))}
               </div>
@@ -482,16 +480,16 @@ export default function GOSPage() {
         ))}
 
         {!realmId && (
-          <EmptyState title="Choose a realm first" description="G.O.S. management is scoped to a realm context." />
+          <EmptyState title="Select a realm" description="Select a realm to manage its Guilds, Orders & Societies." />
         )}
 
         {realmId && gosList.length === 0 && (
           <EmptyState
-            title="No organizations attached"
-            description="Create a guild, order, or society to manage realm assets and income."
+            title="No Guilds, Orders & Societies yet"
+            description="Create a Guild, Order, or Society to manage its assets and income."
             action={(
               <Button variant="accent" leftIcon={<Plus className="h-4 w-4" />} onClick={() => setCreateOpen(true)}>
-                New
+                New G.O.S.
               </Button>
             )}
           />
@@ -502,7 +500,7 @@ export default function GOSPage() {
         <Dialog open onClose={() => setCreateOpen(false)} size="lg">
           <DialogTitle>New Guild, Order, or Society</DialogTitle>
           <DialogDescription>
-            Create an organization and choose which realms can access it.
+            Create a Guild, Order, or Society and choose which realms can access it.
           </DialogDescription>
           <DialogContent aria-busy={creating}>
             <div className="space-y-4">
@@ -628,12 +626,6 @@ export default function GOSPage() {
                 onChange={(e) => setEditForm((f) => f ? { ...f, centreNames: e.target.value } : f)}
                 placeholder="e.g. Grand Lodge, Assembly Hall"
               />
-              <Input
-                label="First Building ID"
-                value={editForm.firstBuildingId}
-                onChange={(e) => setEditForm((f) => f ? { ...f, firstBuildingId: e.target.value } : f)}
-                placeholder="Building UUID"
-              />
               {realmOptions.length > 0 && (
                 <div className="space-y-2">
                   <p className="font-heading text-sm font-medium text-ink-500">Realm Memberships</p>
@@ -723,7 +715,7 @@ function GOSAssetsPanel({ assets }: { assets: GOSAssets }) {
           {assets.income.food > 0 && (
             <StatRow label="Food Income"><span className="text-green-700">{assets.income.food}gc</span></StatRow>
           )}
-          <StatRow label="Total Guild Income"><span className="text-green-700">{assets.income.total}gc</span></StatRow>
+          <StatRow label="Total Income"><span className="text-green-700">{assets.income.total}gc</span></StatRow>
         </div>
       )}
 

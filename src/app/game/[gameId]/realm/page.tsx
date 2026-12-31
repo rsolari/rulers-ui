@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { Building2, CheckCircle2, Circle, Coins, HandCoins, Landmark, Map as MapIcon, Shield, Star, Users } from 'lucide-react';
+import { CheckCircle2, Circle, Map as MapIcon, Star } from 'lucide-react';
 import type { GameMapData } from '@/components/map/types';
 import { TerritoryHexMap } from '@/components/map/TerritoryHexMap';
 import { AppPage, AppPageHeader } from '@/components/layout/app-page';
@@ -26,7 +26,6 @@ import { TRADITION_DEFS } from '@/domain/constants';
 import { buildGameTerritoryMapData } from '@/lib/maps/territory-map';
 import type { EconomyProjectionDto } from '@/types/economy';
 import { TurmoilSummaryCard } from '@/components/turmoil/turmoil-summary-card';
-import { PlayerTurnReportPanel } from '@/components/turn-actions/player-turn-report-panel';
 import { GAME_STATUS_LABELS } from '@/lib/game-status-labels';
 import type { GovernmentType, PlayerSetupState, TaxType, Tradition } from '@/domain/types';
 import type { PlayerSetupChecklist } from '@/server/services/game-init-state';
@@ -301,6 +300,17 @@ export default function RealmDashboard() {
     return map;
   }, [mapData, territories, realmId]);
 
+  if (!realmId && !loading) {
+    return (
+      <AppPage>
+        <EmptyState
+          title="No realm selected"
+          description="Select a realm to view its overview."
+        />
+      </AppPage>
+    );
+  }
+
   if (!game || !realm) {
     return (
       <AppPage>
@@ -349,9 +359,9 @@ export default function RealmDashboard() {
                 { key: 'rulerCreated', label: 'Create your ruler', link: `/game/${gameId}/realm/ruler/create` },
                 { key: 'nobleSetupCompleted', label: 'Recruit at least one supporting noble', link: `/game/${gameId}/realm/nobles` },
                 { key: 'guildOrderSocietySetupCompleted', label: 'Establish a Guild, Order, or Society', link: `/game/${gameId}/realm/gos` },
-                { key: 'startingArmyPresent', label: 'Raise a starting army', link: `/game/${gameId}/realm/army` },
+                { key: 'startingArmyPresent', label: 'Review your starting forces', link: `/game/${gameId}/realm/army` },
                 { key: 'settlementsPlacedNamed', label: 'Name your settlements (including a City capital)', link: `/game/${gameId}/realm/settlements` },
-                { key: 'economyInitialized', label: 'Set up your economy (tax policy & treasury)', link: `/game/${gameId}/realm/treasury` },
+                { key: 'economyInitialized', label: 'Review your treasury and tax policy', link: `/game/${gameId}/realm/treasury` },
               ] as const).map((item) => {
                 const done = setupChecklist[item.key];
                 return (
@@ -400,12 +410,6 @@ export default function RealmDashboard() {
           </CardContent>
         </Card>
       )}
-
-      {realmId && game.initState === 'active' ? (
-        <div className="mb-6">
-          <PlayerTurnReportPanel gameId={gameId} realmId={realmId} compact />
-        </div>
-      ) : null}
 
       {ruler ? (
         <Card variant="panel" className="mb-6">
@@ -529,10 +533,18 @@ export default function RealmDashboard() {
             <CardTitle>Realm Status</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            <StatRow label="Treasury">
+            <StatRow label="Treasury" href={`/game/${gameId}/realm/treasury${realmLinkSuffix}`}>
               <strong>{realm.treasury.toLocaleString()}gc</strong>
             </StatRow>
-            <StatRow label="Net Income / Season">
+            <StatRow label="Government">
+              <strong>{form.governmentType}</strong>
+            </StatRow>
+            {game.initState === 'active' ? (
+              <StatRow label="Turn Report" href={`/game/${gameId}/realm/report`}>
+                <strong>Open</strong>
+              </StatRow>
+            ) : null}
+            <StatRow label="Net Income / Turn">
               <strong className={(economyProjection?.netChange ?? 0) >= 0 ? 'text-green-700' : 'text-red-700'}>
                 {economyProjection
                   ? `${economyProjection.netChange >= 0 ? '+' : ''}${economyProjection.netChange.toLocaleString()}gc`
@@ -604,7 +616,7 @@ export default function RealmDashboard() {
                   ))}
                 </div>
               ) : (
-                <EmptyState compact title="No traditions selected" description="Traditions can be chosen while realm identity is editable." />
+                <EmptyState compact title="No traditions chosen" description="Traditions are chosen during realm setup." />
               )}
             </div>
             <StatRow label="Nobles" href={`/game/${gameId}/realm/nobles${realmLinkSuffix}`}>
@@ -646,61 +658,6 @@ export default function RealmDashboard() {
         />
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 mt-6">
-        {[
-          {
-            href: ruler ? `/game/${gameId}/realm/nobles${realmLinkSuffix}` : `/game/${gameId}/realm/ruler/create${realmLinkSuffix}`,
-            title: ruler ? 'Ruler & Nobles' : 'Create Ruler',
-            description: `${nobles.length} nobles recorded`,
-            icon: <Users className="h-5 w-5" />,
-          },
-          {
-            href: `/game/${gameId}/realm/gos${realmLinkSuffix}`,
-            title: 'Guilds, Orders & Societies',
-            description: `${gos.length} organizations`,
-            icon: <Landmark className="h-5 w-5" />,
-          },
-          {
-            href: `/game/${gameId}/realm/settlements${realmLinkSuffix}`,
-            title: 'Settlements & Buildings',
-            description: `${settlements.length} settlements`,
-            icon: <Building2 className="h-5 w-5" />,
-          },
-          {
-            href: `/game/${gameId}/realm/army${realmLinkSuffix}`,
-            title: 'Armies & Troops',
-            description: `${(militaryData.troops || []).length} troops`,
-            icon: <Shield className="h-5 w-5" />,
-          },
-          {
-            href: `/game/${gameId}/realm/treasury${realmLinkSuffix}`,
-            title: 'Treasury',
-            description: `${realm.treasury.toLocaleString()}gc on hand`,
-            icon: <Coins className="h-5 w-5" />,
-          },
-          {
-            href: `/game/${gameId}/realm/trade${realmLinkSuffix}`,
-            title: 'Trade & Resources',
-            description: 'Resource flows and trade access',
-            icon: <HandCoins className="h-5 w-5" />,
-          },
-        ].map((item) => (
-          <Link key={item.href} className="block min-w-0 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400" href={item.href}>
-            <Card variant="interactive" className="h-full">
-              <CardContent className="flex min-h-24 items-start gap-3">
-                <span className="mt-1 inline-flex rounded-md border border-border-subtle bg-surface-row p-2 text-ink-500" aria-hidden="true">
-                  {item.icon}
-                </span>
-                <span className="min-w-0">
-                  <span className="block break-words font-heading font-bold text-ink-700">{item.title}</span>
-                  <span className="mt-1 block text-sm leading-snug text-ink-400">{item.description}</span>
-                </span>
-              </CardContent>
-            </Card>
-          </Link>
-        ))}
-      </div>
-
       <Card className="mt-6" variant="panel">
         <CardHeader>
           <CardTitle>Territories & Settlements</CardTitle>
@@ -712,6 +669,9 @@ export default function RealmDashboard() {
 
               return (
                 <>
+                  {ownTerritories.length === 0 ? (
+                    <EmptyState compact title="No territories yet" description="Territories will appear here after the GM completes setup." />
+                  ) : null}
                   {ownTerritories.map((territory) => {
                     const territorySettlements = settlements.filter((s) => s.territoryId === territory.id);
                     const territoryMap = territoryMapsByTerritoryId.get(territory.id) ?? null;
@@ -748,9 +708,6 @@ export default function RealmDashboard() {
                 </>
               );
             })()}
-            {territories.length === 0 && (
-              <EmptyState compact title="No territories yet" description="Territories will appear here after the GM completes setup." />
-            )}
           </div>
         </CardContent>
       </Card>

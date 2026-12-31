@@ -2,25 +2,53 @@
 
 import { useParams } from 'next/navigation';
 import { PlayerTurnReportPanel } from '@/components/turn-actions/player-turn-report-panel';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import { AppPage, AppPageHeader } from '@/components/layout/app-page';
 import { useRole } from '@/hooks/use-role';
 
 export default function ReportPage() {
   const params = useParams();
   const gameId = params.gameId as string;
-  const { realmId, initState } = useRole();
+  const { realmId, initState, loading } = useRole();
   const isActive = initState === 'active';
 
-  if (!realmId || !isActive) {
+  if (loading) {
     return (
-      <main className="min-h-screen flex items-center justify-center">
-        <p className="font-heading text-ink-300">{isActive ? 'Loading report...' : 'Turn actions are available once the game is active.'}</p>
-      </main>
+      <AppPage>
+        <LoadingState label="Loading turn report..." />
+      </AppPage>
+    );
+  }
+
+  if (!isActive) {
+    return (
+      <AppPage>
+        <EmptyState
+          title="Turn Report"
+          description="Turn actions become available once the game is active."
+        />
+      </AppPage>
+    );
+  }
+
+  if (!realmId) {
+    return (
+      <AppPage>
+        <EmptyState
+          title="No realm selected"
+          description="Choose a realm to view its turn report."
+        />
+      </AppPage>
     );
   }
 
   return (
-    <main className="min-h-screen p-6 max-w-5xl mx-auto">
+    <AppPage>
+      <AppPageHeader
+        title="Turn Report"
+        subtitle="Plan your actions for the turn. Submit to lock them in before the GM advances."
+      />
       <PlayerTurnReportPanel gameId={gameId} realmId={realmId} />
-    </main>
+    </AppPage>
   );
 }

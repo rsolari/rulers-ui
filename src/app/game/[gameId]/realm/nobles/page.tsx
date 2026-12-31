@@ -11,9 +11,13 @@ import { Textarea } from '@/components/ui/textarea';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogTitle, DialogDescription, DialogContent, DialogFooter } from '@/components/ui/dialog';
+import { Alert } from '@/components/ui/alert';
+import { EmptyState, LoadingState } from '@/components/ui/empty-state';
+import { AppPage, AppPageHeader } from '@/components/layout/app-page';
 import { NobleActivityBadge } from '@/components/governance/NobleActivityBadge';
 import { useRole } from '@/hooks/use-role';
 import { deriveNobleActivity } from '@/lib/noble-activity';
+import { readErrorMessage } from '@/lib/http';
 import {
   BELIEF_TABLE,
   GREATEST_DESIRE_TABLE,
@@ -145,6 +149,12 @@ export default function NoblesPage() {
   const [addNobleOpen, setAddNobleOpen] = useState<string | null>(null);
   const [newFamilyName, setNewFamilyName] = useState('');
   const [newNobleName, setNewNobleName] = useState('');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [dataLoading, setDataLoading] = useState(true);
+  const [familyError, setFamilyError] = useState('');
+  const [nobleCreateError, setNobleCreateError] = useState('');
+  const [savingFamily, setSavingFamily] = useState(false);
+  const [savingNoble, setSavingNoble] = useState(false);
   const [selectedNoble, setSelectedNoble] = useState<Noble | null>(null);
   const [isEditingSelectedNoble, setIsEditingSelectedNoble] = useState(false);
   const [selectedNobleDraft, setSelectedNobleDraft] = useState<NobleEditForm | null>(null);
@@ -166,26 +176,39 @@ export default function NoblesPage() {
 
   const loadRealmData = useCallback(async () => {
     if (!realmId) {
+      setDataLoading(false);
       return [];
     }
 
-    const [familiesResponse, noblesResponse] = await Promise.all([
-      fetch(`/api/game/${gameId}/noble-families?realmId=${realmId}`, { cache: 'no-store' }),
-      fetch(`/api/game/${gameId}/nobles?realmId=${realmId}`, { cache: 'no-store' }),
-    ]);
+    setLoadError(null);
+    try {
+      const [familiesResponse, noblesResponse] = await Promise.all([
+        fetch(`/api/game/${gameId}/noble-families?realmId=${realmId}`, { cache: 'no-store' }),
+        fetch(`/api/game/${gameId}/nobles?realmId=${realmId}`, { cache: 'no-store' }),
+      ]);
 
-    const [nextFamilies, nextNobles] = await Promise.all([
-      familiesResponse.json() as Promise<NobleFamily[]>,
-      noblesResponse.json() as Promise<Noble[]>,
-    ]);
+      if (!familiesResponse.ok || !noblesResponse.ok) {
+        throw new Error('Failed to load noble houses');
+      }
 
-    setFamilies(nextFamilies);
-    setNobles(nextNobles);
-    setSelectedNoble((current) => current
-      ? nextNobles.find((noble) => noble.id === current.id) ?? null
-      : current);
+      const [nextFamilies, nextNobles] = await Promise.all([
+        familiesResponse.json() as Promise<NobleFamily[]>,
+        noblesResponse.json() as Promise<Noble[]>,
+      ]);
 
-    return nextNobles;
+      setFamilies(nextFamilies);
+      setNobles(nextNobles);
+      setSelectedNoble((current) => current
+        ? nextNobles.find((noble) => noble.id === current.id) ?? null
+        : current);
+
+      return nextNobles;
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : 'Failed to load noble houses');
+      return [];
+    } finally {
+      setDataLoading(false);
+    }
   }, [gameId, realmId]);
 
   useEffect(() => {
@@ -233,20 +256,32 @@ export default function NoblesPage() {
 
   async function createFamily() {
     if (!newFamilyName.trim() || !realmId) {
+      setFamilyError('Enter a family name.');
       return;
     }
 
-    await fetch(`/api/game/${gameId}/noble-families`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ realmId, name: newFamilyName, isRulingFamily: families.length === 0 }),
-    });
-    setNewFamilyName('');
-    setAddFamilyOpen(false);
-    await loadRealmData();
+    setSavingFamily(true);
+    setFamilyError('');
+    try {
+      const response = await fetch(`/api/game/${gameId}/noble-families`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ realmId, name: newFamilyName, isRulingFamily: families.length === 0 }),
+      });
+      if (!response.ok) {
+        setFamilyError(await readErrorMessage(response, 'Failed to create noble family'));
+        return;
+      }
+      setNewFamilyName('');
+      setAddFamilyOpen(false);
+      await loadRealmData();
+    } finally {
+      setSavingFamily(false);
+    }
   }
 
   function handleGenerateNoble(familyId: string) {
+    setNobleCreateError('');
     const gender = generateNobleGender();
     const age = generateNobleAge();
     const personality = generateNoblePersonality();
@@ -267,27 +302,38 @@ export default function NoblesPage() {
 
   async function createNoble() {
     if (!newNobleName.trim() || !addNobleOpen || !realmId || !generatedNoble) {
+      setNobleCreateError('Enter a name for this noble.');
       return;
     }
 
-    await fetch(`/api/game/${gameId}/nobles`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        realmId,
-        familyId: addNobleOpen,
-        name: newNobleName,
-        gender: generatedNoble.gender,
-        age: generatedNoble.age,
-        ...generatedNoble.personality,
-        reasonSkill: generatedNoble.reasonSkill,
-        cunningSkill: generatedNoble.cunningSkill,
-      }),
-    });
-    setNewNobleName('');
-    setAddNobleOpen(null);
-    setGeneratedNoble(null);
-    await loadRealmData();
+    setSavingNoble(true);
+    setNobleCreateError('');
+    try {
+      const response = await fetch(`/api/game/${gameId}/nobles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          realmId,
+          familyId: addNobleOpen,
+          name: newNobleName,
+          gender: generatedNoble.gender,
+          age: generatedNoble.age,
+          ...generatedNoble.personality,
+          reasonSkill: generatedNoble.reasonSkill,
+          cunningSkill: generatedNoble.cunningSkill,
+        }),
+      });
+      if (!response.ok) {
+        setNobleCreateError(await readErrorMessage(response, 'Failed to add noble'));
+        return;
+      }
+      setNewNobleName('');
+      setAddNobleOpen(null);
+      setGeneratedNoble(null);
+      await loadRealmData();
+    } finally {
+      setSavingNoble(false);
+    }
   }
 
   async function saveSelectedNoble() {
@@ -351,19 +397,49 @@ export default function NoblesPage() {
     }
   }
 
+  if (!realmId) {
+    return (
+      <AppPage>
+        <EmptyState
+          title="No realm selected"
+          description="Select a realm to view its ruler and noble houses."
+        />
+      </AppPage>
+    );
+  }
+
+  if (dataLoading) {
+    return (
+      <AppPage>
+        <LoadingState label="Loading ruler and nobles..." />
+      </AppPage>
+    );
+  }
+
   return (
-    <main className="min-h-screen p-6 max-w-6xl mx-auto">
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-3xl font-bold">Noble Families</h1>
-        <div className="flex items-center gap-3">
-          {!nobles.some((noble) => noble.isRuler) ? (
-            <Link href={`/game/${gameId}/realm/ruler/create${isGmManaging ? `?realmId=${realmId}` : ''}`}>
-              <Button variant="outline">Create Ruler</Button>
-            </Link>
-          ) : null}
-          <Button variant="accent" leftIcon={<Plus className="h-4 w-4" />} onClick={() => setAddFamilyOpen(true)}>New Family</Button>
-        </div>
-      </div>
+    <AppPage>
+      <AppPageHeader
+        title="Ruler & Nobles"
+        subtitle="Review your ruler, noble houses, and the offices they hold."
+        actions={(
+          <>
+            {!nobles.some((noble) => noble.isRuler) ? (
+              <Link href={`/game/${gameId}/realm/ruler/create${isGmManaging ? `?realmId=${realmId}` : ''}`} className="w-full sm:w-auto">
+                <Button className="w-full sm:w-auto" variant="outline">Create Ruler</Button>
+              </Link>
+            ) : null}
+            <Button
+              className="w-full sm:w-auto"
+              variant="accent"
+              leftIcon={<Plus className="h-4 w-4" />}
+              onClick={() => { setFamilyError(''); setAddFamilyOpen(true); }}
+            >
+              New House
+            </Button>
+          </>
+        )}
+      />
+      {loadError ? <Alert className="mb-4" tone="danger">{loadError}</Alert> : null}
 
       <div className="space-y-6">
         {families.map((family) => {
@@ -382,24 +458,24 @@ export default function NoblesPage() {
               <CardContent>
                 <div className="space-y-2">
                   {members.map((noble) => (
-                    <div
+                    <button
+                      type="button"
                       key={noble.id}
-                      className="flex cursor-pointer flex-col gap-2 rounded p-3 medieval-border hover:bg-parchment-100 md:flex-row md:items-center md:justify-between"
+                      className="flex w-full cursor-pointer flex-col gap-2 rounded p-3 text-left medieval-border hover:bg-parchment-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 md:flex-row md:items-center md:justify-between"
                       onClick={() => openNobleDetail(noble)}
                     >
                       <div className="flex items-center gap-3">
                         <span className="font-heading font-bold">{noble.name}</span>
-                        <NobleActivityBadge noble={noble} />
+                        <NobleActivityBadge noble={noble} includeGmStatus={role === 'gm'} />
                       </div>
                       <div className="flex flex-wrap items-center gap-3 md:justify-end">
-                        <span className="text-sm text-ink-300">{noble.governs.join(', ')}</span>
                         <div className="flex items-center gap-2 text-sm text-ink-300">
                           <span>Reason {noble.reasonSkill}</span>
                           <span>Cunning {noble.cunningSkill}</span>
                         </div>
                         <span className="text-sm text-ink-300">{noble.gender}, {noble.age}</span>
                       </div>
-                    </div>
+                    </button>
                   ))}
                   {members.length === 0 ? <p className="text-ink-300 text-sm">No members yet.</p> : null}
                 </div>
@@ -408,8 +484,11 @@ export default function NoblesPage() {
           );
         })}
 
-        {families.length === 0 ? (
-          <p className="text-ink-300 text-center py-8">No noble families yet. Create one to get started.</p>
+        {families.length === 0 && !loadError && !dataLoading ? (
+          <EmptyState
+            title="No noble houses yet"
+            description="Create a house, then add nobles or create your ruler."
+          />
         ) : null}
       </div>
 
@@ -418,14 +497,18 @@ export default function NoblesPage() {
           <DialogTitle>{isEditingSelectedNoble ? `Edit ${selectedNoble.name}` : selectedNoble.name}</DialogTitle>
           <DialogDescription>
             {isEditingSelectedNoble
-              ? 'Update this noble identity, governance, character details, and GM notes.'
-              : 'Review this noble status, governance, character details, and GM notes.'}
+              ? role === 'gm'
+                ? "Update this noble's identity, governance, character details, and GM notes."
+                : "Update this noble's name."
+              : role === 'gm'
+                ? "Review this noble's status, governance, character details, and GM notes."
+                : "Review this noble's status, governance, and character details."}
           </DialogDescription>
           <DialogContent>
             <div className="space-y-4">
               <div className="medieval-border rounded p-3">
                 <p className="font-heading font-semibold mb-2">Current Activity</p>
-                {deriveNobleActivity(selectedNoble).lines.map((line, index) => (
+                {deriveNobleActivity(role === 'gm' ? selectedNoble : { ...selectedNoble, gmStatusText: null }).lines.map((line, index) => (
                   <p key={index} className="text-sm">{line.label}</p>
                 ))}
               </div>
@@ -565,21 +648,23 @@ export default function NoblesPage() {
                     <p><strong>Estate:</strong> {selectedNoble.estateLevel
                       ? selectedNoble.isRuler
                         ? `${selectedNoble.estateLevel} (no upkeep)`
-                        : `${selectedNoble.estateLevel} (${selectedNoble.estateCost.toLocaleString()}gc /season)`
+                        : `${selectedNoble.estateLevel} (${selectedNoble.estateCost.toLocaleString()}gc /turn)`
                       : 'None (at court)'}</p>
                     <p><strong>Reason:</strong> {selectedNoble.reasonSkill}</p>
                     <p><strong>Cunning:</strong> {selectedNoble.cunningSkill}</p>
-                    <p><strong>GM Status:</strong> {selectedNoble.gmStatusText || 'None'}</p>
+                    {role === 'gm' ? (
+                      <p><strong>GM Status:</strong> {selectedNoble.gmStatusText || 'None'}</p>
+                    ) : null}
                   </div>
-                  {selectedNoble.personality ? (
+                  {(selectedNoble.personality || selectedNoble.belief || selectedNoble.valuedObject || selectedNoble.valuedPerson || selectedNoble.greatestDesire) ? (
                     <div className="medieval-border rounded p-3 space-y-1">
                       <p className="font-heading font-semibold mb-2">Character</p>
-                      <p><strong>Personality:</strong> {selectedNoble.personality}</p>
+                      {selectedNoble.personality ? <p><strong>Personality:</strong> {selectedNoble.personality}</p> : null}
                       {selectedNoble.relationshipWithRuler ? <p><strong>Relationship with Ruler:</strong> {selectedNoble.relationshipWithRuler}</p> : null}
-                      <p><strong>Belief:</strong> {selectedNoble.belief}</p>
-                      <p><strong>Valued Object:</strong> {selectedNoble.valuedObject}</p>
-                      <p><strong>Valued Person:</strong> {selectedNoble.valuedPerson}</p>
-                      <p><strong>Greatest Desire:</strong> {selectedNoble.greatestDesire}</p>
+                      {selectedNoble.belief ? <p><strong>Belief:</strong> {selectedNoble.belief}</p> : null}
+                      {selectedNoble.valuedObject ? <p><strong>Valued Object:</strong> {selectedNoble.valuedObject}</p> : null}
+                      {selectedNoble.valuedPerson ? <p><strong>Valued Person:</strong> {selectedNoble.valuedPerson}</p> : null}
+                      {selectedNoble.greatestDesire ? <p><strong>Greatest Desire:</strong> {selectedNoble.greatestDesire}</p> : null}
                     </div>
                   ) : null}
                   {selectedNoble.backstory ? (
@@ -611,20 +696,23 @@ export default function NoblesPage() {
       ) : null}
 
       {addFamilyOpen ? (
-        <Dialog open onClose={() => setAddFamilyOpen(false)}>
-          <DialogTitle>New Noble Family</DialogTitle>
+        <Dialog open onClose={() => { setAddFamilyOpen(false); setFamilyError(''); }}>
+          <DialogTitle>New Noble House</DialogTitle>
           <DialogContent>
             <Input label="Family Name" value={newFamilyName} onChange={(event) => setNewFamilyName(event.target.value)} />
+            {familyError ? <p className="mt-2 text-sm text-red-600" role="alert">{familyError}</p> : null}
           </DialogContent>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setAddFamilyOpen(false)}>Cancel</Button>
-            <Button variant="accent" onClick={() => void createFamily()}>Create</Button>
+            <Button variant="ghost" onClick={() => { setAddFamilyOpen(false); setFamilyError(''); }}>Cancel</Button>
+            <Button variant="accent" onClick={() => void createFamily()} disabled={savingFamily || !newFamilyName.trim()}>
+              {savingFamily ? 'Creating...' : 'Create House'}
+            </Button>
           </DialogFooter>
         </Dialog>
       ) : null}
 
       {addNobleOpen && generatedNoble ? (
-        <Dialog open onClose={() => { setAddNobleOpen(null); setGeneratedNoble(null); }} size="lg">
+        <Dialog open onClose={() => { setAddNobleOpen(null); setGeneratedNoble(null); setNobleCreateError(''); }} size="lg">
           <DialogTitle>Add Noble</DialogTitle>
           <DialogDescription>
             Review the generated traits, choose a name, and add this noble to the family.
@@ -652,14 +740,17 @@ export default function NoblesPage() {
                 </div>
                 <Button variant="outline" size="sm" onClick={handleRerollName}>Re-roll</Button>
               </div>
+              {nobleCreateError ? <p className="text-sm text-red-600" role="alert">{nobleCreateError}</p> : null}
             </div>
           </DialogContent>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => { setAddNobleOpen(null); setGeneratedNoble(null); }}>Cancel</Button>
-            <Button variant="accent" onClick={() => void createNoble()}>Accept</Button>
+            <Button variant="ghost" onClick={() => { setAddNobleOpen(null); setGeneratedNoble(null); setNobleCreateError(''); }}>Cancel</Button>
+            <Button variant="accent" onClick={() => void createNoble()} disabled={savingNoble || !newNobleName.trim()}>
+              {savingNoble ? 'Adding...' : 'Accept'}
+            </Button>
           </DialogFooter>
         </Dialog>
       ) : null}
-    </main>
+    </AppPage>
   );
 }

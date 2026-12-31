@@ -10,11 +10,15 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { InlineMutationMessage } from '@/components/ui/mutation-feedback';
+import { Alert } from '@/components/ui/alert';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Select } from '@/components/ui/select';
 import { Tabs } from '@/components/ui/tabs';
+import { AppPage, AppPageHeader } from '@/components/layout/app-page';
 import { useRole } from '@/hooks/use-role';
 import { getApiErrorMessage, requestJson } from '@/lib/api-client';
 import { readErrorMessage } from '@/lib/http';
+import { humanizeEnum } from '@/lib/display-names';
 import { SHIP_DEFS, TRADED_RESOURCE_SURCHARGE, TROOP_DEFS } from '@/domain/constants';
 import { getRecruitmentUpkeep } from '@/domain/recruitment';
 import type { ShipType, TroopType, WaterZoneType } from '@/domain/types';
@@ -184,6 +188,7 @@ export default function ArmyPage() {
 
   const [settlements, setSettlements] = useState<SettlementSummary[]>([]);
   const [nobles, setNobles] = useState<RealmNoble[]>([]);
+  const [loadError, setLoadError] = useState('');
 
   const [createArmyOpen, setCreateArmyOpen] = useState(false);
   const [createFleetOpen, setCreateFleetOpen] = useState(false);
@@ -233,31 +238,20 @@ export default function ArmyPage() {
     if (!realmId) return;
 
     let cancelled = false;
+    setLoadError('');
 
-    Promise.all([
-      fetchArmyData(gameId, realmId),
-      fetchFleetData(gameId, realmId),
-      fetchRealmSettlements(gameId, realmId),
-      fetchRealmNobles(gameId, realmId),
-    ]).then(([armyData, fleetData, settlementData, nobleData]) => {
-      if (cancelled) return;
-
-      setArmies(armyData.armies);
-      setTroops(armyData.troops);
-      setSiege(armyData.siegeUnits);
-      setTroopRecruitmentOptions(armyData.troopRecruitmentOptions);
-      setTroopRecruitmentOptionsBySettlement(armyData.troopRecruitmentOptionsBySettlement);
-      setFleets(fleetData.fleets);
-      setShips(fleetData.ships);
-      setShipConstructionOptions(fleetData.shipConstructionOptions);
-      setShipConstructionOptionsBySettlement(fleetData.shipConstructionOptionsBySettlement);
-      setSettlements(settlementData);
-      setNobles(nobleData);
-    });
+    refreshMilitaryState(gameId, realmId)
+      .catch((error) => {
+        if (!cancelled) {
+          setLoadError(error instanceof Error ? error.message : 'Failed to load armed forces');
+        }
+      });
 
     return () => {
       cancelled = true;
     };
+    // refreshMilitaryState is stable for the selected game and realm.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameId, realmId]);
 
   const recruitableSettlements = settlements.filter((settlement) => settlement.kind === 'settlement');
@@ -516,7 +510,7 @@ export default function ArmyPage() {
 
     return {
       value: key,
-      label: `${key} (${def.class}, ${def.upkeep}/season)${requirementLabel}`,
+      label: `${humanizeEnum(key)} (${def.class}, ${def.upkeep}/turn)${requirementLabel}`,
       disabled: recruitmentOption ? !recruitmentOption.canRecruit : false,
     };
   });
@@ -532,7 +526,7 @@ export default function ArmyPage() {
 
     return {
       value: key,
-      label: `${key} (${def.class}, ${def.upkeep}/season)${requirementLabel}`,
+      label: `${humanizeEnum(key)} (${def.class}, ${def.upkeep}/turn)${requirementLabel}`,
       disabled: !constructionOption?.canConstruct || !fleetCompatible,
     };
   });
@@ -621,7 +615,7 @@ export default function ArmyPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
-            <CardTitle>Settlement Garrisons & Unassigned</CardTitle>
+            <CardTitle>Settlement Garrisons &amp; Unassigned</CardTitle>
             {canPlaceMilitaryOrders ? (
               <Button
                 variant="outline"
@@ -642,7 +636,7 @@ export default function ArmyPage() {
             {queueTurnAction ? 'Queue recruitment and submit it with your Turn Report. ' : ''}
             Recruited troops join a settlement garrison. Use New Army to organize ready troops into the field.
           </p>
-          <TroopList troops={garrisonTroops} />
+           <TroopList troops={garrisonTroops} settlementNames={settlementById} />
         </CardContent>
       </Card>
 
@@ -779,12 +773,40 @@ export default function ArmyPage() {
     </div>
   );
 
+  if (!realmId) {
+    return (
+      <AppPage>
+        <EmptyState
+          title="No realm selected"
+          description="Choose a realm to manage its armies and fleets."
+        />
+      </AppPage>
+    );
+  }
+
   return (
-    <main className="mx-auto min-h-screen max-w-6xl p-6">
-      <div className="mb-6">
-        <h1 className="text-3xl font-bold">Military Forces</h1>
-        <p className="text-ink-300">Manage field armies, harbor squadrons, and open-water fleets.</p>
-      </div>
+    <AppPage>
+      <AppPageHeader
+        title="Armies & Fleets"
+        subtitle="Manage field armies, garrisons, and fleets."
+      />
+      {loadError ? (
+        <Alert className="mb-4" tone="danger">
+          {loadError}{' '}
+          <button
+            type="button"
+            className="font-semibold underline"
+            onClick={() => {
+              setLoadError('');
+              refreshMilitaryState(gameId, realmId).catch((error) => {
+                setLoadError(error instanceof Error ? error.message : 'Failed to load armed forces');
+              });
+            }}
+          >
+            Try again
+          </button>
+        </Alert>
+      ) : null}
       {queuedOrder ? (
         <p className="mb-4 text-sm text-green-700" role="status">
           {queuedOrder} Review and submit it in the <Link className="underline" href={`/game/${gameId}/realm/report`}>Turn Report</Link>.
@@ -975,7 +997,7 @@ export default function ArmyPage() {
               <div className="mt-3 space-y-1 rounded p-3 text-sm medieval-border">
                 <p><strong>Class:</strong> {TROOP_DEFS[selectedTroopType].class}</p>
                 <p><strong>Armour:</strong> {TROOP_DEFS[selectedTroopType].armourTypes.join(', ')}</p>
-                <p><strong>Upkeep:</strong> {TROOP_DEFS[selectedTroopType].upkeep.toLocaleString()}gc /season</p>
+                <p><strong>Upkeep:</strong> {TROOP_DEFS[selectedTroopType].upkeep.toLocaleString()}gc /turn</p>
                 <p><strong>Bonus:</strong> {TROOP_DEFS[selectedTroopType].bonus}</p>
                 {TROOP_DEFS[selectedTroopType].requires.length > 0 ? (
                   <p><strong>Requires:</strong> {TROOP_DEFS[selectedTroopType].requires.join(', ')}</p>
@@ -1044,8 +1066,8 @@ export default function ArmyPage() {
                 <p><strong>Class:</strong> {SHIP_DEFS[selectedShipType].class}</p>
                 <p><strong>Quality:</strong> {SHIP_DEFS[selectedShipType].quality}</p>
                 <p><strong>{queueTurnAction ? 'Estimated Build Cost:' : 'Build Cost:'}</strong> {shipCost.toLocaleString()}gc</p>
-                <p><strong>Upkeep:</strong> {SHIP_DEFS[selectedShipType].upkeep.toLocaleString()}gc /season</p>
-                <p><strong>Build Time:</strong> {SHIP_DEFS[selectedShipType].buildTime} season(s)</p>
+                <p><strong>Upkeep:</strong> {SHIP_DEFS[selectedShipType].upkeep.toLocaleString()}gc /turn</p>
+                <p><strong>Build Time:</strong> {SHIP_DEFS[selectedShipType].buildTime} {SHIP_DEFS[selectedShipType].buildTime === 1 ? 'turn' : 'turns'}</p>
                 <p><strong>Zones:</strong> {SHIP_DEFS[selectedShipType].supportedZones.join(', ')}</p>
                 <p><strong>Bonus:</strong> {SHIP_DEFS[selectedShipType].bonus}</p>
                 <p><strong>Requires:</strong> {SHIP_DEFS[selectedShipType].requires.join(', ')}</p>
@@ -1081,15 +1103,11 @@ export default function ArmyPage() {
           </DialogFooter>
         </Dialog>
       ) : null}
-    </main>
+    </AppPage>
   );
 }
 
-function TroopList({ troops }: { troops: Troop[] }) {
-  if (troops.length === 0) {
-    return <p className="text-sm text-ink-300">No troops.</p>;
-  }
-
+function TroopRows({ troops }: { troops: Troop[] }) {
   const grouped = troops.reduce<Record<string, Troop[]>>((accumulator, troop) => {
     accumulator[troop.type] = accumulator[troop.type] || [];
     accumulator[troop.type].push(troop);
@@ -1101,7 +1119,7 @@ function TroopList({ troops }: { troops: Troop[] }) {
       {Object.entries(grouped).map(([type, list]) => (
         <div key={type} className="flex items-center justify-between rounded px-2 py-1 medieval-border">
           <div className="flex items-center gap-2">
-            <span className="font-semibold">{type}</span>
+            <span className="font-semibold">{humanizeEnum(type)}</span>
             <Badge>{list[0].class}</Badge>
             <Badge>{list[0].armourType}</Badge>
           </div>
@@ -1114,6 +1132,45 @@ function TroopList({ troops }: { troops: Troop[] }) {
               <Badge variant="gold">{list.filter((troop) => troop.recruitmentTurnsRemaining > 0).length} recruiting</Badge>
             ) : null}
           </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TroopList({
+  troops,
+  settlementNames,
+}: {
+  troops: Troop[];
+  settlementNames?: Map<string, SettlementSummary>;
+}) {
+  if (troops.length === 0) {
+    return <p className="text-sm text-ink-300">No troops.</p>;
+  }
+
+  if (!settlementNames) {
+    return <TroopRows troops={troops} />;
+  }
+
+  const groupedByLocation = new Map<string, Troop[]>();
+  for (const troop of troops) {
+    const key = troop.garrisonSettlementId ?? 'unassigned';
+    const list = groupedByLocation.get(key) ?? [];
+    list.push(troop);
+    groupedByLocation.set(key, list);
+  }
+
+  return (
+    <div className="space-y-3">
+      {Array.from(groupedByLocation.entries()).map(([locationId, group]) => (
+        <div key={locationId}>
+          <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-400">
+            {locationId === 'unassigned'
+              ? 'Unassigned'
+              : `${settlementNames.get(locationId)?.name ?? 'Unknown settlement'} garrison`}
+          </p>
+          <TroopRows troops={group} />
         </div>
       ))}
     </div>
@@ -1136,7 +1193,7 @@ function ShipList({ ships }: { ships: Ship[] }) {
       {Object.entries(grouped).map(([type, list]) => (
         <div key={type} className="flex items-center justify-between rounded px-2 py-1 medieval-border">
           <div className="flex items-center gap-2">
-            <span className="font-semibold">{type}</span>
+            <span className="font-semibold">{humanizeEnum(type)}</span>
             <Badge>{list[0].class}</Badge>
             <Badge>{list[0].quality}</Badge>
           </div>

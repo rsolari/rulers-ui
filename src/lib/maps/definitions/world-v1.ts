@@ -10,62 +10,62 @@ export const WORLD_V1_MAP_DEFINITION = {
     {
       "key": "kingdom-1",
       "name": "Kingdom 1",
-      "description": "Imported from World 3 Draft. Dominant terrain: flat farmland, hills, mountains."
+      "description": "Fertile farmlands framed by rolling hills and mountains."
     },
     {
       "key": "kingdom-2",
       "name": "Kingdom 2",
-      "description": "Imported from World 3 Draft. Dominant terrain: flat farmland, mountains, flat forest deciduous."
+      "description": "Farmlands and mountains bordered by deciduous forest."
     },
     {
       "key": "kingdom-3",
       "name": "Kingdom 3",
-      "description": "Imported from World 3 Draft. Dominant terrain: flat farmland, hills, flat forest deciduous."
+      "description": "Open farmland with hills and deciduous woodland."
     },
     {
       "key": "kingdom-4",
       "name": "Kingdom 4",
-      "description": "Imported from World 3 Draft. Dominant terrain: flat farmland, hills, mountains."
+      "description": "Fertile farmlands framed by rolling hills and mountains."
     },
     {
       "key": "kingdom-5",
       "name": "Kingdom 5",
-      "description": "Imported from World 3 Draft. Dominant terrain: flat farmland, flat forest deciduous, flat forest deciduous heavy."
+      "description": "Farmland and deep deciduous woodland."
     },
     {
       "key": "kingdom-6",
       "name": "Kingdom 6",
-      "description": "Imported from World 3 Draft. Dominant terrain: flat farmland, mountains, hills."
+      "description": "Mountain passes above fertile farmland and hills."
     },
     {
       "key": "kingdom-7",
       "name": "Kingdom 7",
-      "description": "Imported from World 3 Draft. Dominant terrain: mountains, flat farmland, hills."
+      "description": "High mountains overlooking farmlands and hills."
     },
     {
       "key": "kingdom-8",
       "name": "Kingdom 8",
-      "description": "Imported from World 3 Draft. Dominant terrain: flat farmland, mountains, flat forest deciduous."
+      "description": "Farmlands and mountains bordered by deciduous forest."
     },
     {
       "key": "kingdom-9",
       "name": "Kingdom 9",
-      "description": "Imported from World 3 Draft. Dominant terrain: flat farmland, flat forest deciduous, hills."
+      "description": "Farmland, hills, and broad deciduous forest."
     },
     {
       "key": "kingdom-10",
       "name": "Kingdom 10",
-      "description": "Imported from World 3 Draft. Dominant terrain: flat farmland, flat forest deciduous, flat forest deciduous heavy."
+      "description": "Farmland and deep deciduous woodland."
     },
     {
       "key": "kingdom-11",
       "name": "Kingdom 11",
-      "description": "Imported from World 3 Draft. Dominant terrain: mountains, flat farmland, hills."
+      "description": "High mountains overlooking farmlands and hills."
     },
     {
       "key": "kingdom-12",
       "name": "Kingdom 12",
-      "description": "Imported from World 3 Draft. Dominant terrain: flat farmland, hills, mountains."
+      "description": "Fertile farmlands framed by rolling hills and mountains."
     }
   ],
   // @ts-expect-error - hexes array is too large for TS union inference; type is enforced by the CuratedMapDefinition annotation.

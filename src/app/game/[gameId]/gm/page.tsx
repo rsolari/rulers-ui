@@ -24,13 +24,15 @@ import { NobleAssignmentSelect } from '@/components/governance/NobleAssignmentSe
 import { NobleStatusEditor } from '@/components/governance/NobleStatusEditor';
 import { NobleActivityBadge } from '@/components/governance/NobleActivityBadge';
 import { GmTurnReviewPanel } from '@/components/turn-actions/gm-turn-review-panel';
+import { GmTradeRoutesPanel } from '@/components/gm/GmTradeRoutesPanel';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useRole } from '@/hooks/use-role';
+import { humanizeEnum } from '@/lib/display-names';
 import type { EconomyOverviewRealmDto } from '@/types/economy';
 import type { GameMapData } from '@/components/map/types';
 import { buildGameTerritoryMapData } from '@/lib/maps/territory-map';
 import { TRADITION_DEFS } from '@/domain/constants';
 import { readErrorMessage } from '@/lib/http';
-import { GAME_STATUS_LABELS } from '@/lib/game-status-labels';
 import { TECHNICAL_KNOWLEDGE_OPTIONS } from '@/lib/technical-knowledge';
 import type { GovernmentType, GOSType, TechnicalKnowledgeKey, Tradition } from '@/domain/types';
 import type {
@@ -79,14 +81,14 @@ const BUILDING_TYPE_OPTIONS = [
   'Coliseum', 'College', 'Dockyard', 'Fort', 'Gatehouse', 'Gunsmith',
   'Port', 'PowderMill', 'Shipwrights', 'SiegeWorkshop', 'Stables',
   'Theatre', 'University', 'Walls', 'Watchtower', 'Weaponsmith',
-].map((t) => ({ value: t, label: t }));
+].map((t) => ({ value: t, label: humanizeEnum(t) }));
 
 const TROOP_TYPE_OPTIONS = [
   'Spearmen', 'Archers', 'Shieldbearers', 'Berserkers',
   'Crossbowmen', 'Harquebusiers', 'LightCavalry',
   'Pikemen', 'Swordsmen', 'Fusiliers', 'Cavalry',
   'MountedArchers', 'Dragoons',
-].map((t) => ({ value: t, label: t }));
+].map((t) => ({ value: t, label: humanizeEnum(t) }));
 
 type GmWorkflowTab = 'overview' | 'setup' | 'realms' | 'world' | 'governance' | 'turns';
 
@@ -250,6 +252,8 @@ export default function GMDashboard() {
   const [showRefreshConfirm, setShowRefreshConfirm] = useState(false);
   const [draftResetToken, setDraftResetToken] = useState(0);
   const [copiedClaimCodeSlotId, setCopiedClaimCodeSlotId] = useState<string | null>(null);
+  const [copiedGmCode, setCopiedGmCode] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<{ message: string; confirmLabel?: string; onConfirm: () => void } | null>(null);
   const realmFormRef = useRef<HTMLDivElement>(null);
   const refreshButtonRef = useRef<HTMLButtonElement>(null);
   const keepEditingButtonRef = useRef<HTMLButtonElement>(null);
@@ -1018,6 +1022,17 @@ export default function GMDashboard() {
     setDashboardQuery({ tab, realmId });
   };
 
+  const copyGmCode = async () => {
+    if (!game?.gmCode || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(game.gmCode);
+      setCopiedGmCode(true);
+      window.setTimeout(() => setCopiedGmCode(false), 1500);
+    } catch {
+      setError('Failed to copy GM code');
+    }
+  };
+
   const copyClaimCode = async (slot: PlayerSlotDto) => {
     if (!slot.claimCode || !navigator.clipboard) return;
     try {
@@ -1120,38 +1135,6 @@ export default function GMDashboard() {
         <div className="space-y-6">
           <Card>
             <CardHeader>
-              <CardTitle>Command Summary</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="grid gap-4 md:grid-cols-3">
-                <div className="rounded border border-card-border bg-parchment-100/40 p-4">
-                  <p className="text-sm text-ink-300">Current Turn</p>
-                  <p className="font-heading text-xl font-bold">{game.currentSeason} {game.currentYear}</p>
-                  <p className="text-sm text-ink-300">{GAME_STATUS_LABELS[game.initState]}</p>
-                </div>
-                <div className="rounded border border-card-border bg-parchment-100/40 p-4">
-                  <p className="text-sm text-ink-300">Setup Blockers</p>
-                  <p className="font-heading text-xl font-bold">{canStartGame ? 'None' : 'Open'}</p>
-                  <p className="text-sm text-ink-300">
-                    {isActive
-                      ? 'Setup is archived for this game.'
-                      : [
-                        !gmSetupReady ? 'GM setup' : null,
-                        playerSlots.length === 0 ? 'player slots' : !allPlayersReady ? 'player readiness' : null,
-                      ].filter(Boolean).join(' / ') || 'Ready to start'}
-                  </p>
-                </div>
-                <div className="rounded border border-card-border bg-parchment-100/40 p-4">
-                  <p className="text-sm text-ink-300">World Assets</p>
-                  <p className="font-heading text-xl font-bold">{realms.length} realms</p>
-                  <p className="text-sm text-ink-300">{territories.length} territories / {worldSettlements.length} settlements</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
               <CardTitle>Realm Watch</CardTitle>
             </CardHeader>
             <CardContent>
@@ -1223,10 +1206,17 @@ export default function GMDashboard() {
               <CardHeader>
                 <CardTitle>Setup Archive</CardTitle>
               </CardHeader>
-              <CardContent>
+              <CardContent className="space-y-4">
                 <p className="text-sm text-ink-300">
-                  This game has already started. Player readiness and claim codes remain available for reference.
+                  This game has already started. The GM code, player readiness, and claim codes remain available for reference.
                 </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-sm text-ink-300">GM Code</span>
+                  <span className="break-all font-mono text-lg">{game.gmCode || '-'}</span>
+                  <Button variant="outline" size="sm" disabled={!game.gmCode} onClick={() => void copyGmCode()}>
+                    {copiedGmCode ? 'Copied' : 'Copy GM Code'}
+                  </Button>
+                </div>
               </CardContent>
             </Card>
           )}
@@ -1248,8 +1238,10 @@ export default function GMDashboard() {
                       <p className="text-sm text-ink-300">{slot.displayName || 'Unlabeled player slot'}</p>
                     </div>
                     <div className="sm:text-right">
-                      <StatusPill tone={slot.status === 'claimed' ? 'success' : 'warning'}>{slot.status}</StatusPill>
-                      <p className="text-xs text-ink-300 mt-1">{slot.setupState}</p>
+                      <StatusPill tone={slot.status === 'claimed' ? 'success' : 'warning'}>
+                        {slot.status === 'claimed' ? 'Claimed' : 'Awaiting Player'}
+                      </StatusPill>
+                      <p className="text-xs text-ink-300 mt-1">{formatSetupStateLabel(slot.setupState)}</p>
                       <div className="mt-1 flex flex-wrap items-center gap-2 sm:justify-end">
                         <p className="break-all font-mono text-lg">{slot.claimCode}</p>
                         <Button
@@ -1471,16 +1463,11 @@ export default function GMDashboard() {
                 </div>
               )}
 
-              {editingRealmId && (
-                <RealmManagementEditor
-                  gameId={gameId}
-                  realmId={editingRealmId}
-                  settlements={worldSettlements.filter((settlement) => settlement.realmId === editingRealmId)}
-                  onChanged={(slices) => refreshDashboard({ reason: 'mutation', slices, force: true })}
-                  onDraftChange={(draft) => setNestedDraft(`realm-management:${editingRealmId}`, draft)}
-                  resetToken={draftResetToken}
-                />
-              )}
+              {editingRealmId ? (
+                <p className="text-sm text-ink-300">
+                  Manage this realm&apos;s nobles, offices, and G.O.S. from the Governance &amp; G.O.S. tab.
+                </p>
+              ) : null}
 
               <div className="grid gap-2 sm:flex">
                 <Button className="w-full sm:w-auto" variant="accent" onClick={() => void saveRealm()} disabled={savingRealm || !realmForm.name.trim()}>
@@ -1694,7 +1681,9 @@ export default function GMDashboard() {
                                   {source.kind === 'gm_manual' ? 'GM' : source.kind.replace(/_/g, ' ')}
                                 </Badge>
                                 {source.durationType === 'seasonal' && (
-                                  <span className="text-ink-300">({source.seasonsRemaining}s left)</span>
+                                  <span className="text-ink-300">
+                                    ({source.seasonsRemaining} {source.seasonsRemaining === 1 ? 'turn' : 'turns'} left)
+                                  </span>
                                 )}
                               </div>
                               <Button
@@ -1732,7 +1721,7 @@ export default function GMDashboard() {
                                 />
                                 {turmoilForm.durationType === 'seasonal' && (
                                   <Input
-                                    label="Seasons"
+                                    label="Turns"
                                     type="number"
                                     value={String(turmoilForm.seasonsRemaining)}
                                     onChange={(e) => setTurmoilForm((f) => f ? { ...f, seasonsRemaining: Math.max(1, Number(e.target.value) || 1) } : f)}
@@ -1846,6 +1835,7 @@ export default function GMDashboard() {
       )}
 
       {activeTab === 'world' && (
+      <>
       <Card>
         <CardHeader>
           <CardTitle>World Management</CardTitle>
@@ -2044,7 +2034,15 @@ export default function GMDashboard() {
                                     }}>
                                       {transferringSettlementId === settlement.id ? 'Cancel' : 'Transfer'}
                                     </Button>
-                                    <Button variant="ghost" size="sm" onClick={() => { if (confirm(`Delete ${settlement.name}?`)) void deleteSettlement(settlement.id); }}>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => setPendingConfirm({
+                                        message: `Delete ${settlement.name}? This cannot be undone.`,
+                                        confirmLabel: 'Delete Settlement',
+                                        onConfirm: () => void deleteSettlement(settlement.id),
+                                      })}
+                                    >
                                       Delete {settlement.name}
                                     </Button>
                                   </div>
@@ -2114,9 +2112,11 @@ export default function GMDashboard() {
                                         disabled={!transferTargetRealmId}
                                         onClick={() => {
                                           const targetName = realms.find((r) => r.id === transferTargetRealmId)?.name ?? 'selected realm';
-                                          if (confirm(`Transfer ${settlement.name} to ${targetName}?`)) {
-                                            void transferSettlement(settlement.id);
-                                          }
+                                          setPendingConfirm({
+                                            message: `Transfer ${settlement.name} to ${targetName}?`,
+                                            confirmLabel: 'Transfer Settlement',
+                                            onConfirm: () => void transferSettlement(settlement.id),
+                                          });
                                         }}
                                       >
                                         Transfer {settlement.name}
@@ -2131,13 +2131,25 @@ export default function GMDashboard() {
                                     {settlement.buildings.map((building) => (
                                       <div key={building.id} className="grid gap-2 text-sm sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
                                         <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                          <span className="min-w-0 break-words">{building.type}</span>
+                                          <span className="min-w-0 break-words">{humanizeEnum(building.type)}</span>
                                           <Badge variant="default">{building.size}</Badge>
                                           {!building.isOperational && <Badge variant="gold">Non-operational</Badge>}
-                                          {building.constructionTurnsRemaining > 0 && <Badge variant="default">{building.constructionTurnsRemaining} turns left</Badge>}
+                                          {building.constructionTurnsRemaining > 0 && (
+                                            <Badge variant="default">
+                                              {building.constructionTurnsRemaining} {building.constructionTurnsRemaining === 1 ? 'turn' : 'turns'} left
+                                            </Badge>
+                                          )}
                                         </div>
-                                        <Button variant="ghost" size="sm" onClick={() => { if (confirm(`Delete ${building.type}?`)) void deleteBuilding(building.id); }}>
-                                          Delete {building.type}
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() => setPendingConfirm({
+                                            message: `Delete ${humanizeEnum(building.type)}? This cannot be undone.`,
+                                            confirmLabel: 'Delete Building',
+                                            onConfirm: () => void deleteBuilding(building.id),
+                                          })}
+                                        >
+                                          Delete {humanizeEnum(building.type)}
                                         </Button>
                                       </div>
                                     ))}
@@ -2307,10 +2319,25 @@ export default function GMDashboard() {
           </div>
         </CardContent>
       </Card>
+      <GmTradeRoutesPanel gameId={gameId} realms={realms} settlements={worldSettlements} />
+      </>
       )}
 
         </div>
       </section>
+      <ConfirmDialog
+        open={pendingConfirm !== null}
+        title="Confirm action"
+        description={pendingConfirm?.message ?? ''}
+        confirmLabel={pendingConfirm?.confirmLabel}
+        destructive={Boolean(pendingConfirm?.confirmLabel?.startsWith('Delete'))}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          const action = pendingConfirm?.onConfirm;
+          setPendingConfirm(null);
+          action?.();
+        }}
+      />
     </AppPage>
   );
 }
@@ -2920,7 +2947,7 @@ function RealmManagementEditor({
                 {(settlement.buildings ?? []).map((building) => (
                   <div key={building.id} className="grid gap-2 rounded bg-parchment-100/60 p-2 md:grid-cols-[1fr_220px_220px] md:items-end">
                     <div>
-                      <span className="font-heading font-semibold">{building.type}</span>
+                      <span className="font-heading font-semibold">{humanizeEnum(building.type)}</span>
                       <span className="ml-2 text-xs text-ink-300">{building.size}</span>
                     </div>
                     <Select
@@ -3541,7 +3568,7 @@ function RealmTroopPanel({
                       }
                     }}
                   />
-                  <span>{troop.type}</span>
+                  <span>{humanizeEnum(troop.type)}</span>
                   <Badge variant="default">{troop.class}</Badge>
                   <Badge variant="default">{troop.armourType}</Badge>
                 </label>
@@ -3622,12 +3649,12 @@ function GlobalGOSPanel({ gameId }: { gameId: string }) {
     try {
       const response = await fetch(`/api/game/${gameId}/gos?all=true`, { cache: 'no-store' });
       if (!response.ok) {
-        setError(await readErrorMessage(response, 'Failed to load GOS'));
+        setError(await readErrorMessage(response, 'Failed to load G.O.S.'));
         return;
       }
       setGosList(await response.json());
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Failed to load GOS');
+      setError(loadError instanceof Error ? loadError.message : 'Failed to load G.O.S.');
     } finally {
       setLoaded(true);
     }
@@ -3638,7 +3665,7 @@ function GlobalGOSPanel({ gameId }: { gameId: string }) {
   if (!loaded) {
     return (
       <Card className="mt-6">
-        <CardContent><p className="pt-4 text-sm text-ink-300">Loading GOS...</p></CardContent>
+        <CardContent><p className="pt-4 text-sm text-ink-300">Loading G.O.S....</p></CardContent>
       </Card>
     );
   }

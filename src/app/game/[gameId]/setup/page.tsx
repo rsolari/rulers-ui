@@ -6,6 +6,7 @@ import { CheckCircle2, ChevronRight, Dice5, Plus, RotateCcw } from 'lucide-react
 import { TerritoryHexMap, type TerritoryMapPlacement } from '@/components/map/TerritoryHexMap';
 import { AppPage, AppPageHeader } from '@/components/layout/app-page';
 import { Alert } from '@/components/ui/alert';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -174,7 +175,7 @@ function getOwnerLabel(territory: TerritoryDraft, assignment: AssignmentDraft | 
 }
 
 function getPlacementSummary(resource: GeneratedSetupResource) {
-  return resource.hexKey ? `Hex ${resource.hexKey}` : 'Unplaced';
+  return resource.hexKey ? 'Placed' : 'Unplaced';
 }
 
 const VALIDATION_SUMMARY_IDS: Record<Step, string> = {
@@ -334,6 +335,7 @@ export default function SetupWizard() {
   const [loadingMaps, setLoadingMaps] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [pendingConfirm, setPendingConfirm] = useState<{ message: string; onConfirm: () => void } | null>(null);
   const pendingFocusStepRef = useRef<Step | null>(null);
 
   const selectedMap = useMemo(
@@ -397,7 +399,7 @@ export default function SetupWizard() {
         const data = await response.json();
 
         if (!response.ok) {
-          throw new Error(data.error || 'Unable to load curated maps');
+          throw new Error(data.error || 'Unable to load world maps');
         }
 
         if (cancelled) {
@@ -428,7 +430,7 @@ export default function SetupWizard() {
         ));
       } catch (caughtError) {
         if (!cancelled) {
-          setError(caughtError instanceof Error ? caughtError.message : 'Unable to load curated maps');
+          setError(caughtError instanceof Error ? caughtError.message : 'Unable to load world maps');
         }
       } finally {
         if (!cancelled) {
@@ -530,20 +532,16 @@ export default function SetupWizard() {
     rebuildGeneratedMap(territories);
   }
 
-  function confirmRegeneration(message: string) {
-    if (generatedMap.length === 0) {
-      return true;
-    }
-
-    return window.confirm(message);
-  }
-
   function rerollAllTerritories() {
-    if (!confirmRegeneration('Re-roll all generated resources and placements? Current map placements will be replaced.')) {
+    if (generatedMap.length === 0) {
+      doGenerateMap();
       return;
     }
 
-    doGenerateMap();
+    setPendingConfirm({
+      message: 'Re-roll all generated resources and placements? Current map placements will be replaced.',
+      onConfirm: doGenerateMap,
+    });
   }
 
   function attemptStepChange(targetStep: Step) {
@@ -598,26 +596,29 @@ export default function SetupWizard() {
       return;
     }
 
-    if (!window.confirm(`Re-roll generated resources and placements for ${territory.name || `Territory ${territoryIndex + 1}`}?`)) {
-      return;
-    }
+    const applyReroll = () => {
+      const nextResources = applyDefaultPlacements(
+        territoryIndex,
+        generateTerritoryResources(territory.type, Math.random),
+        mapTerritory
+      );
 
-    const nextResources = applyDefaultPlacements(
-      territoryIndex,
-      generateTerritoryResources(territory.type, Math.random),
-      mapTerritory
-    );
+      setGeneratedMap((current) => current.map((entry) => entry.territoryIndex === territoryIndex
+        ? {
+          ...entry,
+          resources: nextResources,
+        }
+        : entry));
+      setActivePlacementIds((current) => ({
+        ...current,
+        [territoryIndex]: nextResources[0]?.id ?? null,
+      }));
+    };
 
-    setGeneratedMap((current) => current.map((entry) => entry.territoryIndex === territoryIndex
-      ? {
-        ...entry,
-        resources: nextResources,
-      }
-      : entry));
-    setActivePlacementIds((current) => ({
-      ...current,
-      [territoryIndex]: nextResources[0]?.id ?? null,
-    }));
+    setPendingConfirm({
+      message: `Re-roll generated resources and placements for ${territory.name || `Territory ${territoryIndex + 1}`}?`,
+      onConfirm: applyReroll,
+    });
   }
 
   function updateMapResource(
@@ -828,15 +829,7 @@ export default function SetupWizard() {
     <AppPage className="pb-32 sm:pb-32">
       <AppPageHeader
         title="Game Setup"
-        subtitle="Choose a curated world map, place starting settlements, assign owners, and open realm creation for players."
-        status={
-          <>
-            <StatusPill tone="active">Step {getStepIndex(step) + 1} of {SETUP_STEPS.length}</StatusPill>
-            <StatusPill tone={validationByStep[step].isValid ? 'success' : 'warning'}>
-              {progressByStep[step].label}
-            </StatusPill>
-          </>
-        }
+        subtitle="Choose a world map, place starting settlements, assign owners, and open realm creation for players."
       />
 
       <nav aria-label="Setup steps" className="-mx-4 mb-3 overflow-x-auto px-4 [scrollbar-width:thin]">
@@ -891,14 +884,6 @@ export default function SetupWizard() {
         </ol>
       </nav>
 
-      <div className="mb-8 flex flex-wrap gap-2 text-xs text-ink-400">
-        {SETUP_STEPS.slice(0, 3).map((stepDefinition) => (
-          <StatusPill key={stepDefinition.key} tone={validationByStep[stepDefinition.key].isValid ? 'success' : 'muted'}>
-            {progressByStep[stepDefinition.key].label}
-          </StatusPill>
-        ))}
-      </div>
-
       {error ? <Alert className="mb-4" tone="danger">{error}</Alert> : null}
 
       {step === 'territories' ? (
@@ -907,8 +892,8 @@ export default function SetupWizard() {
             Define Territories
           </h2>
           <p className="mb-4 text-sm text-ink-300">
-            Curated maps define the territory layout. You can still rename territories, adjust their role, and decide
-            whether each becomes a player realm, NPC realm, or neutral territory.
+            World maps define the territory layout. You can rename territories and choose which are realm or neutral
+            territories; you will assign owners in the next steps.
           </p>
           <ValidationSummary
             id={VALIDATION_SUMMARY_IDS.territories}
@@ -919,7 +904,7 @@ export default function SetupWizard() {
             <CardContent>
               <div className="pt-4">
                 <Select
-                  label="Curated Map"
+                  label="World Map"
                   options={availableMaps.map((mapDefinition) => ({
                     value: mapDefinition.key,
                     label: `${mapDefinition.name} (${mapDefinition.territories.length} territories)`,
@@ -1350,7 +1335,7 @@ export default function SetupWizard() {
                                 {resource.resourceType}
                               </Badge>
                               <span className="min-w-0 break-words">
-                                {resource.settlement.name} ({resource.settlement.size}) on {getPlacementSummary(resource)}
+                                {resource.settlement.name} ({resource.settlement.size}) — {getPlacementSummary(resource)}
                               </span>
                             </div>
                           ))}
@@ -1383,6 +1368,18 @@ export default function SetupWizard() {
         onPrimary={goNext}
         onSecondary={step === 'map' ? rerollAllTerritories : undefined}
         onFocusSummary={() => focusValidationSummary(step)}
+      />
+      <ConfirmDialog
+        open={pendingConfirm !== null}
+        title="Re-roll generated map?"
+        description={pendingConfirm?.message ?? ''}
+        confirmLabel="Re-roll"
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          const action = pendingConfirm?.onConfirm;
+          setPendingConfirm(null);
+          action?.();
+        }}
       />
     </AppPage>
   );

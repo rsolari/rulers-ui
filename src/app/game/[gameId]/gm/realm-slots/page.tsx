@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { Plus } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronRight, Circle, Plus } from 'lucide-react';
 import type { GameMapData } from '@/components/map/types';
 import { TerritoryHexMap, type TerritoryMapPlacement } from '@/components/map/TerritoryHexMap';
 import { Badge } from '@/components/ui/badge';
@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
+import { AppPage, AppPageHeader } from '@/components/layout/app-page';
 import { useRole } from '@/hooks/use-role';
 import { buildGameTerritoryMapData } from '@/lib/maps/territory-map';
 import { RESOURCE_RARITY } from '@/domain/constants';
@@ -44,6 +45,16 @@ const SETUP_STATE_LABELS: Record<string, string> = {
   ready: 'Ready',
 };
 
+const PROGRESS_LABELS: Record<string, string> = {
+  realmCreated: 'Realm created',
+  rulerCreated: 'Ruler created',
+  nobleSetupCompleted: 'Noble house ready',
+  guildOrderSocietySetupCompleted: 'Guild, Order, or Society established',
+  startingArmyPresent: 'Starting forces present',
+  settlementsPlacedNamed: 'Settlements named',
+  economyInitialized: 'Treasury reviewed',
+};
+
 interface SettlementDraft {
   name: string;
   hexId: string;
@@ -69,6 +80,7 @@ export default function RealmSlotsPage() {
   const [mapData, setMapData] = useState<GameMapData | null>(null);
   const [dataLoading, setDataLoading] = useState(true);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [expandedSlotId, setExpandedSlotId] = useState<string | null>(null);
 
   const [showNewSlotForm, setShowNewSlotForm] = useState(false);
   const [newSlotTerritoryId, setNewSlotTerritoryId] = useState('');
@@ -122,6 +134,7 @@ export default function RealmSlotsPage() {
 
   const loadData = useCallback(async () => {
     setDataLoading(true);
+    setError('');
     try {
       const [slotsRes, territoriesRes, settlementsRes, resourcesRes, mapRes] = await Promise.all([
         fetch(`/api/game/${gameId}/player-slots`),
@@ -131,11 +144,17 @@ export default function RealmSlotsPage() {
         fetch(`/api/game/${gameId}/map`),
       ]);
 
+      if (!slotsRes.ok || !territoriesRes.ok || !settlementsRes.ok || !resourcesRes.ok) {
+        throw new Error('Failed to load realm slots.');
+      }
+
       setSlots(await slotsRes.json());
       setAllTerritories(await territoriesRes.json());
       setAllSettlements(await settlementsRes.json());
       setAllResources(await resourcesRes.json());
       if (mapRes.ok) setMapData(await mapRes.json());
+    } catch (caughtError) {
+      setError(caughtError instanceof Error ? caughtError.message : 'Failed to load realm slots.');
     } finally {
       setDataLoading(false);
     }
@@ -246,15 +265,11 @@ export default function RealmSlotsPage() {
   }
 
   return (
-    <main className="min-h-screen min-w-0 max-w-6xl mx-auto px-4 py-5 sm:p-6">
-      <div className="mb-6 grid gap-3 sm:flex sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold sm:text-3xl">Realm Slots</h1>
-          <p className="text-ink-300">
-            Prepare territories for players. Each slot includes a territory, settlements, and a claim code.
-          </p>
-        </div>
-      </div>
+    <AppPage>
+      <AppPageHeader
+        title="Realm Slots"
+        subtitle="Prepare territories for players. Each slot includes a territory, settlements, and a claim code."
+      />
 
       {error ? <p className="mb-4 text-red-500">{error}</p> : null}
 
@@ -269,6 +284,8 @@ export default function RealmSlotsPage() {
           const placements: TerritoryMapPlacement[] = slotSettlements
             .filter((s) => s.hexId)
             .map((s) => ({ id: s.id, name: s.name, size: s.size, kind: s.kind, hexId: s.hexId }));
+          const isExpanded = expandedSlotId === slot.id;
+          const canShowProgress = slot.setupState !== 'unclaimed' && Boolean(slot.checklist);
 
           return (
             <Card key={slot.id} variant="gold">
@@ -293,10 +310,21 @@ export default function RealmSlotsPage() {
                     >
                       {copiedCode === slot.claimCode ? 'Copied' : 'Copy'}
                     </Button>
+                    <Button
+                      className="w-full sm:w-auto"
+                      variant="ghost"
+                      size="sm"
+                      aria-expanded={isExpanded}
+                      onClick={() => setExpandedSlotId(isExpanded ? null : slot.id)}
+                    >
+                      {isExpanded ? <ChevronDown className="h-4 w-4" aria-hidden="true" /> : <ChevronRight className="h-4 w-4" aria-hidden="true" />}
+                      {isExpanded ? 'Hide Details' : 'View Details'}
+                    </Button>
                   </div>
                 </div>
               </CardHeader>
 
+              {isExpanded ? (
               <CardContent>
                 <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                   <div className="min-w-0">
@@ -335,15 +363,19 @@ export default function RealmSlotsPage() {
                       </div>
                     </div>
 
-                    {slot.checklist ? (
+                    {canShowProgress && slot.checklist ? (
                       <div>
                         <p className="mb-2 font-heading font-semibold text-sm">Player Progress</p>
                         <div className="space-y-1">
                           {Object.entries(slot.checklist).map(([key, done]) => (
                             <div key={key} className="flex items-center gap-2 text-sm">
-                              <span className={done ? 'text-green-600' : 'text-ink-300'}>{done ? '~' : '-'}</span>
+                              {done ? (
+                                <CheckCircle2 className="h-4 w-4 shrink-0 text-green-700" aria-hidden="true" />
+                              ) : (
+                                <Circle className="h-4 w-4 shrink-0 text-ink-300" aria-hidden="true" />
+                              )}
                               <span className={done ? 'text-ink-500' : 'text-ink-300'}>
-                                {key.replace(/([A-Z])/g, ' $1').replace(/^./, (s) => s.toUpperCase())}
+                                {PROGRESS_LABELS[key] ?? key}
                               </span>
                             </div>
                           ))}
@@ -353,6 +385,7 @@ export default function RealmSlotsPage() {
                   </div>
                 </div>
               </CardContent>
+              ) : null}
             </Card>
           );
         })}
@@ -376,8 +409,8 @@ export default function RealmSlotsPage() {
           >
             Prepare New Realm Slot
           </Button>
-          {unassignedTerritories.length === 0 && slots.length > 0 ? (
-            <p className="mt-2 text-sm text-ink-300">All territories are assigned to player slots.</p>
+          {unassignedTerritories.length === 0 ? (
+            <p className="mt-2 text-sm text-ink-300">All realm territories are assigned to player slots.</p>
           ) : null}
         </div>
       ) : (
@@ -510,6 +543,6 @@ export default function RealmSlotsPage() {
           </CardContent>
         </Card>
       )}
-    </main>
+    </AppPage>
   );
 }

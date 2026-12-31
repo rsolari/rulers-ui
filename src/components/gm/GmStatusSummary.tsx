@@ -125,14 +125,16 @@ function GmStatusSummary({
         <CardContent>
           <p className="pt-4 text-sm text-ink-300">G.O.S. Treasury</p>
           <p className="font-heading text-2xl font-bold">{gosTreasuryTotal.toLocaleString()}gc</p>
-          <p className="text-sm text-ink-300">Combined directory funds</p>
+          <p className="text-sm text-ink-300">Combined G.O.S. treasuries</p>
         </CardContent>
       </Card>
       <Card variant="stat">
         <CardContent>
           <p className="pt-4 text-sm text-ink-300">World Assets</p>
           <p className="font-heading text-2xl font-bold">{territories.length} territories</p>
-          <p className="text-sm text-ink-300">{settlements.length} settlements / {realms.length} realms</p>
+          <p className="text-sm text-ink-300">
+            {settlements.length} {settlements.length === 1 ? 'settlement' : 'settlements'} / {realms.length} {realms.length === 1 ? 'realm' : 'realms'}
+          </p>
         </CardContent>
       </Card>
       </StatGrid>

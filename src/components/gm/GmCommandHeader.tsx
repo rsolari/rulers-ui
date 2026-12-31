@@ -50,7 +50,9 @@ function GmCommandHeader({
         </div>
         <div className="flex min-w-0 flex-wrap items-center justify-start gap-2 md:justify-end">
           {!isActive && (
-            <StatusPill tone={gmSetupReady ? 'success' : 'warning'}>GM Setup: {game.gmSetupState}</StatusPill>
+            <StatusPill tone={gmSetupReady ? 'success' : 'warning'}>
+              GM Setup: {game.gmSetupState.charAt(0).toUpperCase() + game.gmSetupState.slice(1)}
+            </StatusPill>
           )}
           <StatusPill tone="active">Status: {GAME_STATUS_LABELS[game.initState]}</StatusPill>
           <StatusPill tone="neutral">Year {game.currentYear}, {game.currentSeason}</StatusPill>

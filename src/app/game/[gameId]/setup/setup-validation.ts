@@ -102,17 +102,17 @@ export function validateTerritories(args: {
   const selectedMap = getSelectedMap(selectedMapKey, availableMaps);
 
   if (loadingMaps) {
-    blockers.push('Loading curated maps...');
+    blockers.push('Loading world maps...');
   }
 
   if (!selectedMapKey) {
-    blockers.push('Select a curated map.');
+    blockers.push('Select a world map.');
   } else if (!selectedMap) {
-    blockers.push('The selected curated map is no longer available.');
+    blockers.push('The selected world map is no longer available.');
   }
 
   if (territories.length === 0) {
-    blockers.push('Load at least one territory from a curated map.');
+    blockers.push('Load at least one territory from a world map.');
   }
 
   if (selectedMap && territories.length !== selectedMap.territories.length) {

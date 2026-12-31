@@ -178,8 +178,8 @@ describe('PlayerTurnReportPanel', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows resolved construction and recruit orders in the compact financial ledger', async () => {
-    render(<PlayerTurnReportPanel gameId="game-1" realmId="realm-1" compact />);
+  it('shows resolved construction and recruit orders in the last turn results', async () => {
+    render(<PlayerTurnReportPanel gameId="game-1" realmId="realm-1" />);
 
     expect((await screen.findAllByText('Build Theatre in Aster Keep')).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Recruit Spearmen at Aster Keep').length).toBeGreaterThanOrEqual(1);

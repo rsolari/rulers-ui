@@ -16,7 +16,6 @@ export default function RulesIndexPage() {
             href={`/rules/${ch.slug}`}
             className="flex items-baseline gap-3 px-4 py-2 rounded-lg hover:bg-parchment-200 transition-colors group"
           >
-            <span className="text-ink-300 font-heading text-sm w-8 shrink-0">{ch.number}</span>
             <span className="text-ink-500 group-hover:text-ink-700 font-heading transition-colors">
               {ch.title}
             </span>

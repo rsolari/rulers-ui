@@ -1,6 +1,7 @@
 'use client';
 
 import { Badge } from '@/components/ui/badge';
+import { humanizeEnum } from '@/lib/display-names';
 import type { TurnEventRecord } from '@/types/turn';
 
 const KIND_LABELS: Record<TurnEventRecord['kind'], string> = {
@@ -20,6 +21,12 @@ const STATUS_VARIANTS: Record<TurnEventRecord['status'], 'default' | 'gold' | 'g
   dismissed: 'default',
 };
 
+const STATUS_LABELS: Record<TurnEventRecord['status'], string> = {
+  open: 'Open',
+  resolved: 'Resolved',
+  dismissed: 'Dismissed',
+};
+
 const OUTCOME_VARIANTS: Record<NonNullable<TurnEventRecord['outcome']>, 'default' | 'gold' | 'green' | 'red'> = {
   pending: 'default',
   success: 'green',
@@ -34,8 +41,8 @@ export function TurnEventCard({ event }: { event: TurnEventRecord }) {
     <div className="rounded border border-ink-100 bg-parchment-50/60 p-3 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="gold">{KIND_LABELS[event.kind]}</Badge>
-        <Badge variant={STATUS_VARIANTS[event.status]}>{event.status}</Badge>
-        {event.outcome ? <Badge variant={OUTCOME_VARIANTS[event.outcome]}>{event.outcome}</Badge> : null}
+        <Badge variant={STATUS_VARIANTS[event.status]}>{STATUS_LABELS[event.status] ?? event.status}</Badge>
+        {event.outcome ? <Badge variant={OUTCOME_VARIANTS[event.outcome]}>{humanizeEnum(event.outcome)}</Badge> : null}
         {event.abilityUsed && event.abilityModifier !== null ? (
           <Badge>{event.abilityUsed} {event.abilityModifier >= 0 ? '+' : ''}{event.abilityModifier}</Badge>
         ) : null}
@@ -45,7 +52,7 @@ export function TurnEventCard({ event }: { event: TurnEventRecord }) {
       </div>
       {event.actionId ? (
         <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">
-          Resolution of action {event.actionId.slice(0, 8)}
+          Resolution of a submitted action
         </p>
       ) : null}
       {event.description ? (

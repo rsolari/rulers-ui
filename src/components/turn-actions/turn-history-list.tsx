@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { TurnActionCard } from '@/components/turn-actions/turn-action-card';
 import { TurnEventCard } from '@/components/turn-actions/turn-event-card';
+import { REPORT_STATUS_LABELS } from '@/lib/display-names';
 import type { TurnHistoryEntry } from '@/types/turn';
 
 interface TurnHistoryListProps {
@@ -36,7 +37,7 @@ export function TurnHistoryList({ history, settlementOptions, realmOptions = [],
               </CardTitle>
               <div className="flex flex-wrap items-center gap-2">
                 {showRealmName ? <Badge>{entry.realmName}</Badge> : null}
-                {entry.report ? <Badge variant="gold">{entry.report.status}</Badge> : null}
+                {entry.report ? <Badge variant="gold">{REPORT_STATUS_LABELS[entry.report.status] ?? entry.report.status}</Badge> : null}
               </div>
             </div>
           </CardHeader>

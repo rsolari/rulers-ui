@@ -20,6 +20,7 @@ export interface ShellNavSection {
 interface BuildGameNavigationInput {
   gameId: string;
   pathname: string;
+  activeTab?: string | null;
   role: GameShellRole;
   initState: GameInitState;
   activeRealmId: string | null;
@@ -86,11 +87,12 @@ export function buildGameNavigation(input: BuildGameNavigationInput): {
   sections: ShellNavSection[];
   homeHref: string;
 } {
-  const { gameId, pathname, role, initState, activeRealmId, isGmManagingRealm } = input;
+  const { gameId, pathname, activeTab = null, role, initState, activeRealmId, isGmManagingRealm } = input;
   const activeOrCompleted = initState === 'active' || initState === 'completed';
   const hasRealm = Boolean(activeRealmId);
 
   if (role === 'gm') {
+    const gmBasePath = `/game/${gameId}/gm`;
     const gmItems: NavDefinition[] = [
       { id: 'gm-dashboard', label: 'GM Dashboard', path: '/gm' },
       ...(initState === 'gm_world_setup'
@@ -99,52 +101,47 @@ export function buildGameNavigation(input: BuildGameNavigationInput): {
       { id: 'realm-slots', label: 'Realm Slots', path: '/gm/realm-slots' },
       { id: 'world-map', label: 'World Map', path: '/map' },
       ...(activeOrCompleted
-        ? [{ id: 'review-turns', label: 'Review Turns', path: '/gm?tab=turns#turn-review', activePaths: ['/gm'] }]
+        ? [{ id: 'review-turns', label: 'Review Turns', path: '/gm?tab=turns#turn-review' }]
         : []),
-      { id: 'rulebook', label: 'Rulebook', path: '/rules' },
     ];
 
     const sections: ShellNavSection[] = [{
       id: 'gm',
       label: 'Game Master',
-      items: gmItems.map((item) => item.id === 'rulebook'
-        ? {
-          id: item.id,
-          label: item.label,
-          href: '/rules',
-          active: false,
-          disabled: false,
-          requiresRealm: false,
-          description: item.description,
+      items: gmItems.map((item) => {
+        const built = itemFromDefinition(gameId, pathname, item, null, false);
+
+        if (item.id === 'gm-dashboard') {
+          return { ...built, active: pathname === gmBasePath && activeTab !== 'turns' };
         }
-        : itemFromDefinition(gameId, pathname, item, null, false)),
+
+        if (item.id === 'review-turns') {
+          return { ...built, active: pathname === gmBasePath && activeTab === 'turns' };
+        }
+
+        if ((item.id === 'world-map' || item.id === 'realm-slots') && isGmManagingRealm && activeRealmId) {
+          return { ...built, href: withRealm(built.href, activeRealmId) };
+        }
+
+        return built;
+      }),
     }];
 
     if (isGmManagingRealm && activeRealmId) {
       const managedItems: NavDefinition[] = [
-        { id: 'managed-overview', label: 'Managed Realm Overview', path: '/realm' },
-      { id: 'managed-nobles', label: 'Nobles', path: '/realm/nobles', activePaths: ['/realm/ruler/create'] },
-        { id: 'managed-settlements', label: 'Settlements', path: '/realm/settlements' },
+        { id: 'managed-overview', label: 'Realm Overview', path: '/realm' },
+        { id: 'managed-nobles', label: 'Ruler & Nobles', path: '/realm/nobles', activePaths: ['/realm/ruler/create'] },
+        { id: 'managed-settlements', label: 'Settlements & Buildings', path: '/realm/settlements' },
         { id: 'managed-army', label: 'Armies & Fleets', path: '/realm/army' },
         { id: 'managed-treasury', label: 'Treasury', path: '/realm/treasury' },
-        { id: 'managed-trade', label: 'Trade', path: '/realm/trade' },
+        { id: 'managed-trade', label: 'Trade & Resources', path: '/realm/trade' },
         { id: 'managed-gos', label: 'Guilds, Orders & Societies', path: '/realm/gos' },
       ];
 
       sections.push({
         id: 'realm-management',
         label: 'Managed Realm',
-        items: [
-          ...managedItems.map((item) => itemFromDefinition(gameId, pathname, item, activeRealmId, true)),
-          {
-            id: 'exit-realm-view',
-            label: 'Exit Realm View',
-            href: `/game/${gameId}/gm`,
-            active: false,
-            disabled: false,
-            requiresRealm: false,
-          },
-        ],
+        items: managedItems.map((item) => itemFromDefinition(gameId, pathname, item, activeRealmId, true)),
       });
     }
 

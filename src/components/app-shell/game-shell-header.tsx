@@ -17,11 +17,8 @@ interface GameShellHeaderProps {
 }
 
 export function GameShellHeader({ shell, homeHref, pathname, onRefresh }: GameShellHeaderProps) {
-  const { game, session, currentRealm } = shell;
+  const { game, session } = shell;
   const roleLabel = session.role === 'gm' ? 'GM' : session.displayName || 'Player';
-  const contextLabel = session.role === 'gm'
-    ? currentRealm ? `Managing: ${currentRealm.name}` : 'GM View'
-    : currentRealm?.name ?? 'No realm yet';
 
   return (
     <header className="sticky top-0 z-50 border-b border-ink-200 bg-parchment-100/95 shadow-warm-2 backdrop-blur">
@@ -39,7 +36,6 @@ export function GameShellHeader({ shell, homeHref, pathname, onRefresh }: GameSh
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold text-ink-400">
             <span>{game.currentSeason} Y{game.currentYear}</span>
             <span>{GAME_STATUS_LABELS[game.initState]}</span>
-            <span>{contextLabel}</span>
           </div>
         </div>
         <div className="grid min-w-0 grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-3 lg:justify-end">

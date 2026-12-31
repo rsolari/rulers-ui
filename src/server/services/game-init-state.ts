@@ -52,8 +52,12 @@ type SettlementSetupRow = {
   isCapital?: boolean | null;
 };
 
+const PLACEHOLDER_SETTLEMENT_NAME = /^Settlement \d+$/i;
+
 function hasNonEmptyName(value: string | null) {
-  return typeof value === 'string' && value.trim().length > 0;
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && !PLACEHOLDER_SETTLEMENT_NAME.test(trimmed);
 }
 
 export function areSettlementsPlacedAndNamed(

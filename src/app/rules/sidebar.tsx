@@ -23,7 +23,6 @@ export function RulesSidebar({ chapters }: { chapters: RuleChapter[] }) {
                   : 'text-ink-400 hover:text-ink-600 hover:bg-parchment-100'
               }`}
             >
-              <span className="text-ink-300 mr-1.5">{ch.number}.</span>
               {ch.title}
             </Link>
           );

@@ -1,4 +1,6 @@
-import { forwardRef, type SelectHTMLAttributes } from 'react';
+'use client';
+
+import { forwardRef, useId, type SelectHTMLAttributes } from 'react';
 
 interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   label?: string;
@@ -8,7 +10,8 @@ interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
 
 const Select = forwardRef<HTMLSelectElement, SelectProps>(
   ({ className = '', label, id, options, placeholder, ...props }, ref) => {
-    const selectId = id || label?.toLowerCase().replace(/\s+/g, '-');
+    const generatedId = useId();
+    const selectId = id || (label ? `${generatedId}-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : undefined);
     return (
       <div className="flex flex-col gap-2">
         {label && (

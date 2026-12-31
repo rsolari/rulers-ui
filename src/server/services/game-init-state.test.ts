@@ -91,4 +91,11 @@ describe('game init state helpers', () => {
     ])).toBe(false);
   });
 
+  it('does not satisfy settlement setup with untouched default settlement names', () => {
+    expect(areSettlementsPlacedAndNamed([
+      { id: 'capital-1', name: 'Highgate', size: 'City', isCapital: true },
+      { id: 'village-1', name: 'Settlement 1', size: 'Village', isCapital: false },
+    ])).toBe(false);
+  });
+
 });
